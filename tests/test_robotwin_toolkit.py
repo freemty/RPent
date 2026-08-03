@@ -4,6 +4,7 @@ from typing import Any
 
 from robots.robotwin.toolkit import RobotTwinToolkit
 from robots.robotwin.vla_toolkit import RobotTwinVLAToolkit
+from robots.robotwin.bootstrap_toolkit import RobotTwinBootstrapVLAToolkit
 
 
 class FakeBridge:
@@ -37,6 +38,9 @@ class FakeBridge:
 
     def vla_act(self, **kwargs):
         return self._call("vla_act", **kwargs)
+
+    def episode_reset(self, **kwargs):
+        return self._call("episode_reset", **kwargs)
 
 
 def test_robotwin_toolkit_has_analytic_tools_and_no_vla() -> None:
@@ -89,4 +93,26 @@ def test_robotwin_vla_toolkit_adds_only_vla_act() -> None:
     assert result.result["name"] == "vla_act"
     assert bridge.calls == [
         ("vla_act", {"prompt": "open the microwave", "max_chunks": 3})
+    ]
+
+
+def test_bootstrap_vla_toolkit_adds_reset_but_evaluation_does_not() -> None:
+    bridge = FakeBridge()
+    bootstrap = RobotTwinBootstrapVLAToolkit(bridge=bridge)
+    evaluation = RobotTwinVLAToolkit(bridge=bridge)
+
+    bootstrap_names = [item["name"] for item in bootstrap.get_tools_spec()]
+    evaluation_names = [item["name"] for item in evaluation.get_tools_spec()]
+    assert bootstrap_names == evaluation_names + ["episode_reset"]
+    assert "episode_reset" not in evaluation_names
+
+    result = bootstrap.execute_tool(
+        "episode_reset", {"reason": "grasp missed and the handle is no longer reachable"}
+    )
+    assert result.result["name"] == "episode_reset"
+    assert bridge.calls == [
+        (
+            "episode_reset",
+            {"reason": "grasp missed and the handle is no longer reachable"},
+        )
     ]

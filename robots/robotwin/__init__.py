@@ -11,6 +11,10 @@ from typing import Any
 
 from .toolkit import RobotTwinBridge, RobotTwinToolkit
 from .vla_toolkit import RobotTwinVLABridge, RobotTwinVLAToolkit
+from .bootstrap_toolkit import (
+    RobotTwinBootstrapVLABridge,
+    RobotTwinBootstrapVLAToolkit,
+)
 
 
 def get_toolkit(*, bridge: RobotTwinBridge, dashboard: Any = None, **_: Any) -> RobotTwinToolkit:
@@ -23,11 +27,20 @@ def get_vla_toolkit(
     return RobotTwinVLAToolkit(bridge=bridge, dashboard=dashboard)
 
 
+def get_bootstrap_vla_toolkit(
+    *, bridge: RobotTwinBootstrapVLABridge, dashboard: Any = None, **_: Any
+) -> RobotTwinBootstrapVLAToolkit:
+    return RobotTwinBootstrapVLAToolkit(bridge=bridge, dashboard=dashboard)
+
+
 __all__ = [
     "RobotTwinBridge",
     "RobotTwinToolkit",
     "RobotTwinVLABridge",
     "RobotTwinVLAToolkit",
+    "RobotTwinBootstrapVLABridge",
+    "RobotTwinBootstrapVLAToolkit",
     "get_toolkit",
     "get_vla_toolkit",
+    "get_bootstrap_vla_toolkit",
 ]
