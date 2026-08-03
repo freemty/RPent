@@ -98,6 +98,12 @@ def _build_argparser() -> argparse.ArgumentParser:
     ap.add_argument("--base-url", default=None,
                     help="API base URL. Defaults to the selected backend's base URL env var.")
     ap.add_argument("--max-turns", type=int, default=100)
+    ap.add_argument(
+        "--reasoning-effort",
+        choices=["minimal", "low", "medium", "high", "xhigh"],
+        default=None,
+        help="Codex reasoning effort. Omitted preserves the Codex default.",
+    )
     ap.add_argument("--max-tokens", type=int, default=8192)
     ap.add_argument("--no-images", action="store_true",
                     help="Never send image bytes to the model (api planner only). "
@@ -203,6 +209,7 @@ def main() -> int:
         env_name=env_name,
         base_url=args.base_url,
         model=args.model,
+        reasoning_effort=args.reasoning_effort,
         max_tokens=args.max_tokens,
         planner_timeout_s=args.planner_timeout_s,
         claude_code_max_budget_usd=args.claude_code_max_budget_usd,

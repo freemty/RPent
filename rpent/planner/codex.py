@@ -23,6 +23,7 @@ import openai_codex
 
 from rpent.cli.tui import next_user_line
 from rpent.planner.base import PlannerResult, strip_mcp_prefix
+from rpent.planner.codex_config import codex_mcp_config_overrides
 from rpent.planner.utils.http_mcp_server import HttpMcpServer
 from rpent.tools.toolkit import Toolkit
 from rpent.utils.config import get_repo_root
@@ -50,6 +51,7 @@ class CodexPlanner:
         extra_dirs: list[str] | None = None,
         output_path: str | Path | None = None,
         model: str | None = None,
+        reasoning_effort: str | None = None,
         dashboard: Any = None,
     ):
         """Initialize the Codex SDK backend."""
@@ -59,6 +61,7 @@ class CodexPlanner:
         self._extra_dirs = extra_dirs or []
         self._output_path = Path(output_path) if output_path else None
         self._model = model or os.environ.get("CODEX_MODEL", None)
+        self._reasoning_effort = reasoning_effort
         self._base_url = os.environ.get("CODEX_BASE_URL", None)
         self._api_key = os.environ.get("CODEX_API_KEY", None)
         self._dashboard = dashboard
@@ -278,9 +281,10 @@ class CodexPlanner:
             env[PROVIDER_ENV_KEY] = self._api_key
         kwargs: dict[str, Any] = {
             "config_overrides": tuple(
-                _codex_mcp_config_overrides(
+                codex_mcp_config_overrides(
                     mcp_url=mcp_url,
                     base_url=self._base_url,
+                    reasoning_effort=self._reasoning_effort,
                 )
             ),
             "cwd": self._repo_root,
@@ -463,28 +467,7 @@ class _Recorder:
 # ---------------------------------------------------------------------------
 
 
-def _codex_mcp_config_overrides(
-    *,
-    mcp_url: str,
-    base_url: str | None,
-) -> list[str]:
-    config: list[tuple[str, Any]] = [
-        ("mcp_servers.rpent.url", mcp_url),
-    ]
-    if base_url:
-        normalized = base_url.rstrip("/")
-        if not normalized.endswith("/v1"):
-            normalized = normalized + "/v1"
-        config.extend(
-            [
-                ("model_provider", PROVIDER_ID),
-                (f"model_providers.{PROVIDER_ID}.name", PROVIDER_ID),
-                (f"model_providers.{PROVIDER_ID}.base_url", normalized),
-                (f"model_providers.{PROVIDER_ID}.wire_api", "responses"),
-                (f"model_providers.{PROVIDER_ID}.env_key", PROVIDER_ENV_KEY),
-            ]
-        )
-    return [f"{key}={json.dumps(value)}" for key, value in config]
+_codex_mcp_config_overrides = codex_mcp_config_overrides
 
 
 # ---------------------------------------------------------------------------
