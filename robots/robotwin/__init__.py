@@ -10,10 +10,24 @@ from __future__ import annotations
 from typing import Any
 
 from .toolkit import RobotTwinBridge, RobotTwinToolkit
+from .vla_toolkit import RobotTwinVLABridge, RobotTwinVLAToolkit
 
 
 def get_toolkit(*, bridge: RobotTwinBridge, dashboard: Any = None, **_: Any) -> RobotTwinToolkit:
     return RobotTwinToolkit(bridge=bridge, dashboard=dashboard)
 
 
-__all__ = ["RobotTwinBridge", "RobotTwinToolkit", "get_toolkit"]
+def get_vla_toolkit(
+    *, bridge: RobotTwinVLABridge, dashboard: Any = None, **_: Any
+) -> RobotTwinVLAToolkit:
+    return RobotTwinVLAToolkit(bridge=bridge, dashboard=dashboard)
+
+
+__all__ = [
+    "RobotTwinBridge",
+    "RobotTwinToolkit",
+    "RobotTwinVLABridge",
+    "RobotTwinVLAToolkit",
+    "get_toolkit",
+    "get_vla_toolkit",
+]

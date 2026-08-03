@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from robots.robotwin.toolkit import RobotTwinToolkit
+from robots.robotwin.vla_toolkit import RobotTwinVLAToolkit
 
 
 class FakeBridge:
@@ -33,6 +34,9 @@ class FakeBridge:
 
     def release(self, **kwargs):
         return self._call("release", **kwargs)
+
+    def vla_act(self, **kwargs):
+        return self._call("vla_act", **kwargs)
 
 
 def test_robotwin_toolkit_has_analytic_tools_and_no_vla() -> None:
@@ -66,4 +70,23 @@ def test_robotwin_toolkit_routes_physical_calls_to_one_bridge() -> None:
     assert result.result["name"] == "move_to"
     assert bridge.calls == [
         ("move_to", {"arm": "left", "xyz": [0.1, 0.2, 0.9]})
+    ]
+
+
+def test_robotwin_vla_toolkit_adds_only_vla_act() -> None:
+    bridge = FakeBridge()
+    analytic = RobotTwinToolkit(bridge=bridge)
+    vla = RobotTwinVLAToolkit(bridge=bridge)
+
+    analytic_names = [item["name"] for item in analytic.get_tools_spec()]
+    vla_names = [item["name"] for item in vla.get_tools_spec()]
+    assert vla_names == analytic_names + ["vla_act"]
+    assert not {"pi0_pick", "pi0_doubled", "segment"} & set(vla_names)
+
+    result = vla.execute_tool(
+        "vla_act", {"prompt": "open the microwave", "max_chunks": 3}
+    )
+    assert result.result["name"] == "vla_act"
+    assert bridge.calls == [
+        ("vla_act", {"prompt": "open the microwave", "max_chunks": 3})
     ]
