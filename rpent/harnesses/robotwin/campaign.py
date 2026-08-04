@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from rpent.planner.codex import CodexPlanner
+from rpent.dashboard.events import NullDashboardEventSink
 from rpent.utils.logging import init_output_dir
 
 from robots.robotwin import RobotTwinBootstrapVLAToolkit, RobotTwinVLAToolkit
@@ -192,6 +193,7 @@ class HarnessVLACampaign:
             _configure_policy_environment(policy_root, self.codex_bin)
             planner = CodexPlanner(
                 output_dir=str(policy_root),
+                dashboard_events=NullDashboardEventSink(),
                 repo_root=policy_root,
                 timeout_s=self.spec.model_call_timeout_s,
                 output_path=bootstrap_root / "codex.txt",
@@ -373,6 +375,7 @@ class HarnessVLACampaign:
             _configure_policy_environment(policy_root, self.codex_bin)
             planner = CodexPlanner(
                 output_dir=str(policy_root),
+                dashboard_events=NullDashboardEventSink(),
                 repo_root=policy_root,
                 timeout_s=self.spec.model_call_timeout_s,
                 output_path=evaluation_root / "codex.txt",
@@ -467,4 +470,3 @@ __all__ = [
     "HarnessVLACampaign",
     "HarnessVLACampaignSpec",
 ]
-

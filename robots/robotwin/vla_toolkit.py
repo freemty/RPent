@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
+from rpent.dashboard.events import DashboardEventSink
+
 from .toolkit import RobotTwinBridge, RobotTwinToolkit
 
 
@@ -37,8 +39,13 @@ VLA_TOOL_SPEC: dict[str, Any] = {
 class RobotTwinVLAToolkit(RobotTwinToolkit):
     """Analytic RoboTwin tools plus the frozen LingBot-VLA executor."""
 
-    def __init__(self, *, bridge: RobotTwinVLABridge, dashboard: Any = None) -> None:
-        super().__init__(bridge=bridge, dashboard=dashboard)
+    def __init__(
+        self,
+        *,
+        bridge: RobotTwinVLABridge,
+        dashboard_events: DashboardEventSink | None = None,
+    ) -> None:
+        super().__init__(bridge=bridge, dashboard_events=dashboard_events)
         self.add_tool("vla_act", VLA_TOOL_SPEC, bridge.vla_act)
 
 

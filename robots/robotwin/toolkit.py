@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
+from rpent.dashboard.events import DashboardEventSink, NullDashboardEventSink
 from rpent.tools.toolkit import Toolkit
 
 
@@ -148,8 +149,15 @@ class RobotTwinToolkit(Toolkit):
     No learned VLA tool is registered by this class.
     """
 
-    def __init__(self, *, bridge: RobotTwinBridge, dashboard: Any = None) -> None:
-        super().__init__(dashboard=dashboard)
+    def __init__(
+        self,
+        *,
+        bridge: RobotTwinBridge,
+        dashboard_events: DashboardEventSink | None = None,
+    ) -> None:
+        super().__init__(
+            dashboard_events=dashboard_events or NullDashboardEventSink()
+        )
         self._bridge = bridge
         handlers = {
             "view_driver_state": bridge.view_driver_state,

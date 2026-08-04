@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from rpent.dashboard.events import DashboardEventSink
+
 from .toolkit import RobotTwinBridge, RobotTwinToolkit
 from .vla_toolkit import RobotTwinVLABridge, RobotTwinVLAToolkit
 from .bootstrap_toolkit import (
@@ -17,20 +19,34 @@ from .bootstrap_toolkit import (
 )
 
 
-def get_toolkit(*, bridge: RobotTwinBridge, dashboard: Any = None, **_: Any) -> RobotTwinToolkit:
-    return RobotTwinToolkit(bridge=bridge, dashboard=dashboard)
+def get_toolkit(
+    *,
+    bridge: RobotTwinBridge,
+    dashboard_events: DashboardEventSink | None = None,
+    **_: Any,
+) -> RobotTwinToolkit:
+    return RobotTwinToolkit(bridge=bridge, dashboard_events=dashboard_events)
 
 
 def get_vla_toolkit(
-    *, bridge: RobotTwinVLABridge, dashboard: Any = None, **_: Any
+    *,
+    bridge: RobotTwinVLABridge,
+    dashboard_events: DashboardEventSink | None = None,
+    **_: Any,
 ) -> RobotTwinVLAToolkit:
-    return RobotTwinVLAToolkit(bridge=bridge, dashboard=dashboard)
+    return RobotTwinVLAToolkit(bridge=bridge, dashboard_events=dashboard_events)
 
 
 def get_bootstrap_vla_toolkit(
-    *, bridge: RobotTwinBootstrapVLABridge, dashboard: Any = None, **_: Any
+    *,
+    bridge: RobotTwinBootstrapVLABridge,
+    dashboard_events: DashboardEventSink | None = None,
+    **_: Any,
 ) -> RobotTwinBootstrapVLAToolkit:
-    return RobotTwinBootstrapVLAToolkit(bridge=bridge, dashboard=dashboard)
+    return RobotTwinBootstrapVLAToolkit(
+        bridge=bridge,
+        dashboard_events=dashboard_events,
+    )
 
 
 __all__ = [

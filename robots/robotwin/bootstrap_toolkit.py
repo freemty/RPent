@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
+from rpent.dashboard.events import DashboardEventSink
+
 from .vla_toolkit import RobotTwinVLABridge, RobotTwinVLAToolkit
 
 
@@ -43,9 +45,9 @@ class RobotTwinBootstrapVLAToolkit(RobotTwinVLAToolkit):
         self,
         *,
         bridge: RobotTwinBootstrapVLABridge,
-        dashboard: Any = None,
+        dashboard_events: DashboardEventSink | None = None,
     ) -> None:
-        super().__init__(bridge=bridge, dashboard=dashboard)
+        super().__init__(bridge=bridge, dashboard_events=dashboard_events)
         self.add_tool("episode_reset", RESET_TOOL_SPEC, bridge.episode_reset)
 
 
