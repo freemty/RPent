@@ -6,7 +6,6 @@ from .controller import RPentBootstrapVLAController
 from .vla import LingBotClient, LingBotVLAExecutor, RPentVLARoboTwinBridge
 from .memory import compile_harness_vla_memory, verify_harness_vla_memory
 from .lingbot_client import connect_lingbot_client
-from .campaign import HarnessVLACampaign, HarnessVLACampaignSpec
 
 __all__ = [
     "LingBotClient",
@@ -21,3 +20,16 @@ __all__ = [
     "HarnessVLACampaignSpec",
     "verify_harness_vla_memory",
 ]
+
+
+def __getattr__(name: str):
+    """Load planner-dependent campaign types only when a live run needs them."""
+
+    if name in {"HarnessVLACampaign", "HarnessVLACampaignSpec"}:
+        from .campaign import HarnessVLACampaign, HarnessVLACampaignSpec
+
+        return {
+            "HarnessVLACampaign": HarnessVLACampaign,
+            "HarnessVLACampaignSpec": HarnessVLACampaignSpec,
+        }[name]
+    raise AttributeError(name)
