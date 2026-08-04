@@ -2,11 +2,17 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
 
 from rpent.harnesses.robotwin import LingBotVLAExecutor, RPentRoboTwinBridge
+from rpent.harnesses.robotwin.campaign import (
+    HarnessVLACampaign,
+    HarnessVLACampaignSpec,
+)
+import rpent.harnesses.robotwin.campaign as campaign_module
 
 
 class FakeEnvironmentPort:
@@ -162,3 +168,73 @@ def test_rpent_robotwin_harness_has_no_outer_control_plane_imports() -> None:
     assert "runtime.robotwin" not in text
     assert "agent_as_policy" not in text
 
+
+def test_bootstrap_campaign_owns_planner_loop_and_compiles_memory(
+    tmp_path: Path, monkeypatch
+) -> None:
+    class SuccessfulPort(FakeEnvironmentPort):
+        def execute(self, action):
+            receipt = super().execute(action)
+            self.is_terminal = True
+            return receipt
+
+        def persist_official_verdict(self):
+            path = self.output_root / "official-verdict.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"official_success": True}) + "\n")
+            import hashlib
+
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            return {
+                "path": path.relative_to(self.output_root).as_posix(),
+                "sha256": digest,
+                "verdict": {"official_success": True},
+            }
+
+    class FakePlanner:
+        def __init__(self, **_kwargs):
+            pass
+
+        def solve(self, *, toolkit, **_kwargs):
+            toolkit.execute_tool(
+                "move_to",
+                {"arm": "left", "xyz": [0.1, 0.1, 1.0], "gripper": 0.0},
+            )
+            return SimpleNamespace(
+                error=None,
+                finish_result={"status": "completed"},
+                stats={"turns": 1},
+            )
+
+    monkeypatch.setattr(campaign_module, "CodexPlanner", FakePlanner)
+    spec = HarnessVLACampaignSpec(
+        campaign_id="mock-campaign",
+        plan_hash="a" * 64,
+        job_id="mock-job",
+        task="open_microwave",
+        task_instruction="Open the microwave.",
+        build_seed=100,
+        evaluation_seeds=(2,),
+        reset_budget=0,
+        action_chunk_length=2,
+        max_turns=4,
+        model_call_timeout_s=10,
+        model="mock",
+        reasoning_effort="medium",
+        harness_revision="test",
+    )
+    campaign = HarnessVLACampaign(
+        spec=spec,
+        campaign_root=tmp_path / "campaign",
+        environment_factory=lambda _seed, _episode, root: SuccessfulPort(root),
+        vla_client=FakeLingBotClient(),
+    )
+
+    result = campaign.run_bootstrap()
+
+    assert result["status"] == "memory_ready"
+    assert result["successful_attempt"] == 0
+    assert (tmp_path / "campaign/memory/manifest.json").is_file()
+    events = (tmp_path / "campaign/bootstrap/public-trajectory.jsonl").read_text()
+    assert "physical_tool_proposed" in events
+    assert "official_verdict" in events
