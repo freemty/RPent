@@ -1,3 +1,5 @@
+# Copyright 2026 RPent Contributors
+
 """RPC server wrapping a single-env LIBERO environment."""
 from __future__ import annotations
 
@@ -9,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from omegaconf import OmegaConf
 
+from robots.libero.camera_runtime import wrap_camera_env_fn
 from rpent.utils.config import (
     get_repo_root,
     get_rlinf_repo_path,
@@ -78,7 +81,10 @@ def build_env_cfg(
                 # Render depth too, so we can back-project pixels to world
                 # from depth + camera calibration
                 "camera_depths": True,
-                "horizon": max_episode_steps,
+                # Keep robosuite's native horizon independent from RLinf's
+                # action budget. RLinf performs 15 settling actions before it
+                # resets its own counter; tying both horizons together makes
+                # robosuite terminate 15 evaluated actions too early.
                 **({"robots": [os.environ["LIBERO_ROBOT_BASE"]]}
                    if os.environ.get("LIBERO_ROBOT_BASE") else {}),
             },
@@ -102,8 +108,33 @@ def make_env(task_id: int, seed: int, suite_name: str = "libero_spatial",
         seed=seed,
         max_episode_steps=max_episode_steps,
     )
-    return LiberoEnv(cfg=cfg, num_envs=1, seed_offset=0,
-                     total_num_processes=1, worker_info=None)
+    class RPentLiberoEnv(LiberoEnv):
+        """Add RPent camera operations while retaining pinned RLinf behavior."""
+
+        def get_env_fns(self):
+            return [wrap_camera_env_fn(fn) for fn in super().get_env_fns()]
+
+        def render_camera(self, camera_name="agentview", height=1024,
+                          width=1024, depth=False):
+            return self.env.render(
+                operation="camera",
+                camera_name=camera_name,
+                height=height,
+                width=width,
+                depth=depth,
+            )[0]
+
+        def get_camera_meta(self, camera_name="agentview", height=256,
+                            width=256):
+            return self.env.render(
+                operation="camera_meta",
+                camera_name=camera_name,
+                height=height,
+                width=width,
+            )[0]
+
+    return RPentLiberoEnv(cfg=cfg, num_envs=1, seed_offset=0,
+                          total_num_processes=1, worker_info=None)
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +172,8 @@ class LiberoEnvFacade(RpcFacade):
         self._env = env
         self._env_idx = 0
         self._done = False
+        self._actions_used = 0
+        self._max_episode_steps = int(meta["max_episode_steps"])
         # Identifies what task/seed this server was launched with — the
         # client compares against its own expected values at construction
         # and refuses to talk to a stale or mis-configured server.
@@ -194,11 +227,16 @@ class LiberoEnvFacade(RpcFacade):
         obs, info = self._env.reset()
         obs = self._strip_obs(_to_numpy_tree(obs))
         self._done = False
+        self._actions_used = 0
         return obs, _to_numpy_tree(info)
 
     def step(self, action):
         assert not self._done, "step called after episode done"
+        assert self._actions_used < self._max_episode_steps, (
+            "step called after the action budget was exhausted"
+        )
         obs, rew, term, trunc, info = self._env.step(self._expand_action(action))
+        self._actions_used += 1
         obs = self._strip_obs(_to_numpy_tree(obs))
         term = self._strip(_to_numpy_tree(term))
         trunc = self._strip(_to_numpy_tree(trunc))
@@ -224,9 +262,13 @@ class LiberoEnvFacade(RpcFacade):
         chunk itself.
         """
         assert not self._done, "chunk_step called after episode done"
+        remaining = self._max_episode_steps - self._actions_used
+        assert remaining > 0, "chunk_step called after the action budget was exhausted"
+        actions = np.asarray(actions)[:remaining]
         obs_list, rew, term, trunc, info = self._env.chunk_step(
             self._expand_chunk(actions)
         )
+        self._actions_used += len(actions)
         obs_list = [self._strip_obs(_to_numpy_tree(o)) for o in obs_list]
         term = self._strip(_to_numpy_tree(term))
         trunc = self._strip(_to_numpy_tree(trunc))
