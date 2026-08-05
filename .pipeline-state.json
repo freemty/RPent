@@ -1,0 +1,10 @@
+{
+  "type": "research",
+  "project_name": "rpent-robotwin",
+  "description": "RPent experimental workspace for reproducing Harness VLA on LIBERO-Pro and RoboTwin",
+  "domain": "Embodied AI / Robot Manipulation / Vision-Language-Action Models",
+  "compute_env": "local",
+  "current_exp": null,
+  "stage": "dev",
+  "skill_updated_at": null
+}

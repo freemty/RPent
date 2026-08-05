@@ -1,0 +1,108 @@
+:root {
+  --ui-bg: #fff;
+  --ui-panel: #fff;
+  --ui-soft: #f5f5f5;
+  --ui-soft-2: #eee;
+  --ui-ink: #111;
+  --ui-muted: #666;
+  --ui-line: #ccc;
+  --ui-line-dark: #888;
+  --ui-red: #a33a3a;
+  --ui-blue: #256a8f;
+  --ui-green: #2d724c;
+  --ui-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif;
+  --ui-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+html {
+  color-scheme: light;
+  background: var(--ui-bg);
+  color: var(--ui-ink);
+}
+
+body.rp-app {
+  min-width: 0;
+  min-height: 100vh;
+  margin: 0;
+  background: var(--ui-bg);
+  color: var(--ui-ink);
+  font: 13px/1.5 var(--ui-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.rp-app *,
+.rp-app *::before,
+.rp-app *::after { box-sizing: border-box; }
+
+.rp-app a { color: inherit; }
+.rp-app button,
+.rp-app select { font: inherit; }
+.rp-app button { cursor: pointer; }
+
+.rp-app button:focus-visible,
+.rp-app a:focus-visible,
+.rp-app summary:focus-visible,
+.rp-app select:focus-visible {
+  outline: 2px solid var(--ui-blue);
+  outline-offset: 2px;
+}
+
+.rp-topbar {
+  min-height: 48px;
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr) auto;
+  align-items: center;
+  color: #fff;
+  background: var(--ui-ink);
+}
+
+.rp-topbar a,
+.rp-topbar span {
+  min-width: 0;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  overflow: hidden;
+  border-right: 1px solid #333;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rp-topbar a { font-size: .9rem; font-weight: 650; }
+.rp-topbar span { color: #ccc; font: .68rem var(--ui-mono); }
+.rp-topbar span:last-child { border-right: 0; border-left: 1px solid #333; }
+
+.rp-shell {
+  width: min(1120px, calc(100% - 56px));
+  margin: 0 auto;
+}
+
+.rp-label {
+  color: var(--ui-muted);
+  font: .62rem var(--ui-mono);
+  letter-spacing: .03em;
+  text-transform: uppercase;
+}
+
+.rp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border: 1px solid var(--ui-line);
+  color: var(--ui-muted);
+  background: #fff;
+  font: .6rem var(--ui-mono);
+}
+
+.rp-badge::before { width: 6px; height: 6px; background: var(--ui-line-dark); content: ""; }
+.rp-badge.success::before { background: var(--ui-green); }
+.rp-badge.failure::before { background: var(--ui-red); }
+
+@media (max-width: 700px) {
+  .rp-topbar { grid-template-columns: 1fr auto; }
+  .rp-topbar span:nth-child(2) { display: none; }
+  .rp-shell { width: min(100% - 28px, 1120px); }
+}

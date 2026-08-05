@@ -1,3 +1,5 @@
+# Copyright 2026 RPent Contributors
+
 """LIBERO environment extension."""
 from __future__ import annotations
 
@@ -89,6 +91,13 @@ def _add_cli_args(parser: argparse.ArgumentParser, use_dashboard: bool) -> None:
                              "If unset, a local SAM3 server is spawned.")
     parser.add_argument("--cuda-device", type=int, default=None,
                         help="GPU device to expose via CUDA_VISIBLE_DEVICES.")
+    parser.add_argument(
+        "--service-python",
+        default=None,
+        help="Python executable for locally spawned env/VLA/SAM3 services. "
+             "Defaults to the agent interpreter; use this to keep simulator "
+             "and GPU dependencies in a pinned runtime environment.",
+    )
 
 
 def _parse_config(args: argparse.Namespace) -> RunConfig:
@@ -162,6 +171,16 @@ def _init_runtime(
     daemons: list[ProcessDaemon] = []
     libero_type = args.libero_type or get_libero_type()
     cuda_args = ["--cuda-device", str(args.cuda_device)] if args.cuda_device is not None else []
+    # Do not call Path.resolve() here: virtualenv Python executables are often
+    # symlinks, and resolving one selects the bare base interpreter without the
+    # virtualenv's site-packages.
+    service_python = (
+        os.path.abspath(os.path.expanduser(args.service_python))
+        if args.service_python
+        else sys.executable
+    )
+    if not Path(service_python).is_file():
+        raise FileNotFoundError(f"LIBERO service Python not found: {service_python}")
 
     # --- env_server --------------------------------------------------------
     dashboard_events.emit(RuntimeStatusEvent("env", "starting"))
@@ -172,7 +191,7 @@ def _init_runtime(
             env_daemon = ProcessDaemon(
                 name="env_server",
                 cmd=[
-                    sys.executable,
+                    service_python,
                     str(get_repo_root() / "robots" / "libero" / "env_server.py"),
                     "--suite", args.suite,
                     "--task", str(args.task),
@@ -217,7 +236,7 @@ def _init_runtime(
             vla_daemon = ProcessDaemon(
                 name="vla_server",
                 cmd=[
-                    sys.executable,
+                    service_python,
                     str(get_repo_root() / "robots" / "libero" / "vla_server.py"),
                     "--transport", "http",
                     "--host", host,
@@ -254,7 +273,7 @@ def _init_runtime(
             sam3_daemon = ProcessDaemon(
                 name="sam3_server",
                 cmd=[
-                    sys.executable,
+                    service_python,
                     str(get_repo_root() / "robots" / "libero" / "sam3_server.py"),
                     "--transport", "http",
                     "--host", host,
