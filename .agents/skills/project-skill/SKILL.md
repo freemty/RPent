@@ -18,6 +18,9 @@ and RoboTwin bring-up campaigns with pinned external runtimes.
 - `exp00b`: ten independent, unscored `libero_goal_task` seed-0 episodes: one
   attempt per task, no cross-episode memory, and no episode retry. Tasks 1, 7,
   and 9 officially succeeded; seven officially failed or truncated.
+- `exp00c`: paper-style LIBERO-Pro memory-transfer reproduction on tasks
+  0/1/3/5/8. Each task gets one persistent seed-0 bootstrap session capped at
+  five attempts; portable memory is frozen before fresh sessions on seeds 1–10.
 
 ## Key findings
 - Exp00B proves the service, RGB-D, primitive, and official-verdict path can
