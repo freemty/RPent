@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RPent · Exp00B</title>
+  <link rel="stylesheet" href="/static/rpent-ui.css">
+  <link rel="stylesheet" href="/static/viewer.css">
+</head>
+<body class="rp-app">
+  <nav class="rp-topbar">
+    <a href="/">RPent</a>
+    <span>Experiment Viewer</span>
+    <span>EXP00B · LIBERO-PRO</span>
+  </nav>
+
+  <main>
+    <section class="context-bar">
+      <div class="rp-shell context-bar__inner">
+        <div><span class="rp-label">RUN</span><strong>LIBERO Goal · seed 0</strong></div>
+        <span class="rp-badge">SINGLE PASS</span>
+      </div>
+    </section>
+
+    <header class="rp-shell page-head">
+      <p class="rp-label">EXP00B / RESULTS</p>
+      <h1>10-task single-pass baseline</h1>
+      <p>One episode per task. No memory. No retry.</p>
+    </header>
+
+    <section id="claim" class="claim-bar">Loading…</section>
+
+    <section class="rp-shell stats" aria-label="run summary">
+      <div><span>RUNS</span><strong id="completed">—</strong></div>
+      <div><span>SUCCESS</span><strong id="successes">—</strong></div>
+      <div><span>FAILURE</span><strong id="failures">—</strong></div>
+      <div><span>SINGLE-PASS RATE</span><strong id="fraction">—</strong></div>
+    </section>
+
+    <section class="rp-shell workspace">
+      <aside>
+        <div class="panel-head"><span>TASKS</span><small>← → to switch</small></div>
+        <div id="task-list" class="task-list" role="listbox"></div>
+      </aside>
+
+      <article id="run-panel" class="run-panel">
+        <div class="empty">Loading…</div>
+      </article>
+    </section>
+  </main>
+
+  <footer class="rp-shell">
+    <span>states.json</span>
+    <span>read only</span>
+  </footer>
+
+  <script src="/static/viewer.js" defer></script>
+</body>
+</html>

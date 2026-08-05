@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -320,6 +321,107 @@ def summarize_support(scene_dirs: list[Path]) -> dict[str, Any]:
     }
 
 
+def trajectory_video_source(scene_dir: Path) -> tuple[str, Path]:
+    """Select the best available visual source without overstating its fidelity."""
+    episode = scene_dir / "episode.mp4"
+    if episode.is_file():
+        return "continuous_episode", episode
+    frames = sorted((scene_dir / "images").glob("image_*.png"))
+    if frames:
+        return "step_replay", scene_dir / "images/image_%02d.png"
+    raise FileNotFoundError(f"no episode video or state frames: {scene_dir}")
+
+
+def compile_trajectory_video(
+    scene_dir: Path,
+    *,
+    ffmpeg: str = "ffmpeg",
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Build one browser-ready trajectory video and record its source type."""
+    ffmpeg_path = shutil.which(ffmpeg)
+    if ffmpeg_path is None:
+        raise FileNotFoundError(f"ffmpeg not found: {ffmpeg}")
+    source_kind, source = trajectory_video_source(scene_dir)
+    target = scene_dir / "trajectory.mp4"
+    metadata_path = scene_dir / "trajectory-video.json"
+    if target.exists() and not overwrite:
+        raise FileExistsError(f"trajectory video already exists: {target}")
+    command = [ffmpeg_path, "-hide_banner", "-loglevel", "error"]
+    command.append("-y" if overwrite else "-n")
+    if source_kind == "continuous_episode":
+        command.extend(
+            ["-i", str(source), "-c", "copy", "-movflags", "+faststart"]
+        )
+    else:
+        command.extend(
+            [
+                "-framerate",
+                "1",
+                "-i",
+                str(source),
+                "-vf",
+                "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p",
+                "-r",
+                "20",
+                "-c:v",
+                "libx264",
+                "-crf",
+                "20",
+                "-movflags",
+                "+faststart",
+            ]
+        )
+    command.append(str(target))
+    subprocess.run(command, check=True)
+    verdict = read_episode_verdict(scene_dir)
+    metadata = {
+        "schema": "rpent.trajectory-video.v1",
+        "source_kind": source_kind,
+        "source": str(source.relative_to(scene_dir)),
+        "video": target.name,
+        "state_count": verdict["driver_states"],
+        "verdict": verdict["verdict"],
+        "official_success": verdict["official_success"],
+    }
+    metadata_path.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
+    return {**metadata, "scene_dir": str(scene_dir), "bytes": target.stat().st_size}
+
+
+def compile_trajectory_videos(
+    scene_dirs: list[Path],
+    *,
+    ffmpeg: str = "ffmpeg",
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Compile a set of trajectory videos and keep per-scene failures visible."""
+    rows: list[dict[str, Any]] = []
+    for scene_dir in scene_dirs:
+        try:
+            rows.append(
+                compile_trajectory_video(
+                    scene_dir,
+                    ffmpeg=ffmpeg,
+                    overwrite=overwrite,
+                )
+            )
+        except (FileNotFoundError, FileExistsError, subprocess.CalledProcessError) as exc:
+            rows.append({"scene_dir": str(scene_dir), "error": str(exc)})
+    return {
+        "schema": "rpent.exp00b-trajectory-videos.v1",
+        "status": "completed" if rows and all("error" not in row for row in rows) else "failed",
+        "videos": rows,
+    }
+
+
+def _scene_dirs_from_summary(summary_path: Path) -> list[Path]:
+    payload = json.loads(summary_path.read_text())
+    runs = payload.get("runs") if isinstance(payload, dict) else None
+    if not isinstance(runs, list):
+        raise ValueError(f"summary has no runs: {summary_path}")
+    return [Path(row["output_dir"]) for row in runs if isinstance(row, dict)]
+
+
 def run_support(args: argparse.Namespace) -> dict[str, Any]:
     """Run selected seed-0 Harness episodes with shared VLA and SAM services."""
     from rpent.utils.daemon import ProcessDaemon, pick_free_port
@@ -539,7 +641,7 @@ def build_parser() -> argparse.ArgumentParser:
         "command",
         choices=[
             "manifest", "preflight", "reset-smoke", "run-support",
-            "summarize-support", "_reset-one",
+            "summarize-support", "compile-videos", "_reset-one",
         ],
     )
     parser.add_argument("--runtime-python", type=Path, default=defaults["runtime_python"])
@@ -555,7 +657,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tasks", type=int, nargs="*")
     parser.add_argument("--output-root", type=Path)
     parser.add_argument("--scene-dirs", type=Path, nargs="*")
+    parser.add_argument("--summary-path", type=Path)
     parser.add_argument("--report-path", type=Path)
+    parser.add_argument("--ffmpeg", default="ffmpeg")
+    parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--model", default=None)
     parser.add_argument(
         "--reasoning-effort",
@@ -592,6 +697,17 @@ def main() -> int:
         if not args.scene_dirs:
             raise SystemExit("summarize-support requires --scene-dirs")
         payload = summarize_support(args.scene_dirs)
+    elif args.command == "compile-videos":
+        scene_dirs = args.scene_dirs
+        if args.summary_path is not None:
+            scene_dirs = _scene_dirs_from_summary(args.summary_path)
+        if not scene_dirs:
+            raise SystemExit("compile-videos requires --summary-path or --scene-dirs")
+        payload = compile_trajectory_videos(
+            scene_dirs,
+            ffmpeg=args.ffmpeg,
+            overwrite=args.overwrite,
+        )
     else:
         if args.task is None:
             raise SystemExit("_reset-one requires --task")
