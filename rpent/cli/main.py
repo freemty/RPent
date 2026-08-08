@@ -1,3 +1,5 @@
+# Copyright 2026 RPent Contributors
+
 """Physical agent main CLI entrypoint."""
 # `rpent/cli/`
 #
@@ -109,7 +111,18 @@ def _build_argparser() -> argparse.ArgumentParser:
         "--reasoning-effort",
         choices=["minimal", "low", "medium", "high", "xhigh"],
         default=None,
-        help="Codex reasoning effort. Omitted preserves the Codex default.",
+        help=(
+            "Planner reasoning effort. API defaults to high; Codex preserves "
+            "its configured default when omitted."
+        ),
+    )
+    ap.add_argument(
+        "--reasoning-extra-body",
+        action="store_true",
+        help=(
+            "Send API reasoning effort as a top-level reasoning_effort request "
+            "field instead of unified provider thinking (API planner only)."
+        ),
     )
     ap.add_argument("--max-tokens", type=int, default=8192)
     ap.add_argument("--no-images", action="store_true",
@@ -227,6 +240,7 @@ def main() -> int:
         base_url=args.base_url,
         model=args.model,
         reasoning_effort=args.reasoning_effort,
+        reasoning_extra_body=args.reasoning_extra_body,
         max_tokens=args.max_tokens,
         planner_timeout_s=args.planner_timeout_s,
         claude_code_max_budget_usd=args.claude_code_max_budget_usd,

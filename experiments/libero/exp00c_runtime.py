@@ -325,9 +325,60 @@ def _prepare_policy_root(
     return policy_root
 
 
+def _planner_identity(args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        "backend": args.planner,
+        "model": args.model,
+        "base_url": args.base_url,
+        "reasoning_effort": args.reasoning_effort,
+        "reasoning_extra_body": args.reasoning_extra_body,
+        "max_tokens": args.max_tokens,
+        "images_enabled": not args.no_images,
+    }
+
+
+def _build_campaign_planner(
+    args: argparse.Namespace,
+    *,
+    live_root: Path,
+    policy_root: Path,
+    output_path: Path,
+    recipe_tag: str,
+    dashboard_events: Any,
+):
+    if args.planner == "codex":
+        from rpent.planner.codex import CodexPlanner
+
+        return CodexPlanner(
+            output_dir=str(live_root),
+            dashboard_events=dashboard_events,
+            repo_root=policy_root,
+            timeout_s=args.planner_timeout_s,
+            output_path=output_path,
+            model=args.model,
+            reasoning_effort=args.reasoning_effort,
+        )
+
+    from rpent.planner.base import build_planner
+
+    return build_planner(
+        "api",
+        output_dir=live_root,
+        recipe_tag=recipe_tag,
+        env_name="libero",
+        base_url=args.base_url,
+        model=args.model,
+        reasoning_effort=args.reasoning_effort,
+        reasoning_extra_body=args.reasoning_extra_body,
+        max_tokens=args.max_tokens,
+        planner_timeout_s=args.planner_timeout_s,
+        dashboard_events=dashboard_events,
+        no_images=args.no_images,
+    )
+
+
 def run_bootstrap_one(args: argparse.Namespace) -> dict[str, Any]:
     from rpent.dashboard.events import NullDashboardEventSink
-    from rpent.planner.codex import CodexPlanner
     from rpent.utils.logging import init_output_dir
 
     task_spec = next(item for item in TASKS if item.task == args.task)
@@ -361,14 +412,13 @@ def run_bootstrap_one(args: argparse.Namespace) -> dict[str, Any]:
     started = time.monotonic()
     planner_result = None
     try:
-        planner = CodexPlanner(
-            output_dir=str(live_root),
+        planner = _build_campaign_planner(
+            args,
+            live_root=live_root,
+            policy_root=policy_root,
+            output_path=root / f"{args.planner}.txt",
+            recipe_tag=f"{args.experiment_id}-bootstrap-task-{args.task:02d}",
             dashboard_events=NullDashboardEventSink(),
-            repo_root=policy_root,
-            timeout_s=args.planner_timeout_s,
-            output_path=root / "codex.txt",
-            model=args.model,
-            reasoning_effort=args.reasoning_effort,
         )
         planner_result = planner.solve(
             system_prompt=system_prompt,
@@ -392,6 +442,8 @@ def run_bootstrap_one(args: argparse.Namespace) -> dict[str, Any]:
     memory_ready = successful is not None and all(path.is_file() for path in required)
     result = {
         "schema": BOOTSTRAP_RESULT_SCHEMA,
+        "experiment_id": args.experiment_id,
+        "planner": _planner_identity(args),
         "task": args.task,
         "seed": REFERENCE_SEED,
         "attempts": toolkit.attempt_results,
@@ -411,7 +463,6 @@ def run_bootstrap_one(args: argparse.Namespace) -> dict[str, Any]:
 def run_evaluation_one(args: argparse.Namespace) -> dict[str, Any]:
     from robots.libero.toolkit import LiberoToolkit
     from rpent.dashboard.events import NullDashboardEventSink
-    from rpent.planner.codex import CodexPlanner
     from rpent.utils.logging import init_output_dir
 
     task_spec = next(item for item in TASKS if item.task == args.task)
@@ -454,14 +505,16 @@ def run_evaluation_one(args: argparse.Namespace) -> dict[str, Any]:
     started = time.monotonic()
     planner_result = None
     try:
-        planner = CodexPlanner(
-            output_dir=str(live_root),
+        planner = _build_campaign_planner(
+            args,
+            live_root=live_root,
+            policy_root=policy_root,
+            output_path=root / f"{args.planner}.txt",
+            recipe_tag=(
+                f"{args.experiment_id}-evaluation-task-{args.task:02d}-"
+                f"seed-{args.seed:02d}"
+            ),
             dashboard_events=NullDashboardEventSink(),
-            repo_root=policy_root,
-            timeout_s=args.planner_timeout_s,
-            output_path=root / "codex.txt",
-            model=args.model,
-            reasoning_effort=args.reasoning_effort,
         )
         planner_result = planner.solve(
             system_prompt=system_prompt,
@@ -487,6 +540,8 @@ def run_evaluation_one(args: argparse.Namespace) -> dict[str, Any]:
         raise RuntimeError("fresh evaluation modified frozen memory")
     result = {
         "schema": EVALUATION_RESULT_SCHEMA,
+        "experiment_id": args.experiment_id,
+        "planner": _planner_identity(args),
         "task": args.task,
         "seed": args.seed,
         "memory_read_only_unchanged": True,
@@ -529,8 +584,14 @@ def _child_command(
         args.sam3_endpoint,
         "--gpu",
         str(args.gpu),
+        "--experiment-id",
+        args.experiment_id,
+        "--planner",
+        args.planner,
         "--reasoning-effort",
         args.reasoning_effort,
+        "--max-tokens",
+        str(args.max_tokens),
         "--max-turns",
         str(args.max_turns),
         "--planner-timeout-s",
@@ -540,6 +601,12 @@ def _child_command(
         cmd.extend(["--seed", str(seed)])
     if args.model:
         cmd.extend(["--model", args.model])
+    if args.base_url:
+        cmd.extend(["--base-url", args.base_url])
+    if args.reasoning_extra_body:
+        cmd.append("--reasoning-extra-body")
+    if args.no_images:
+        cmd.append("--no-images")
     return cmd
 
 
@@ -588,9 +655,16 @@ def run_campaign(args: argparse.Namespace) -> dict[str, Any]:
         raise FileExistsError(f"refusing to overwrite campaign: {args.output_root}")
     report = preflight(args, hash_checkpoint=args.hash_checkpoint)
     if report["status"] != "passed":
-        raise RuntimeError("Exp00C preflight failed")
+        raise RuntimeError(f"{args.experiment_id} preflight failed")
     args.output_root.mkdir(parents=True)
-    _json_write(args.output_root / "protocol.json", protocol_manifest())
+    _json_write(
+        args.output_root / "protocol.json",
+        {
+            **protocol_manifest(),
+            "experiment_id": args.experiment_id,
+            "planner": _planner_identity(args),
+        },
+    )
     memory_root = args.output_root / "memory"
     memory_root.mkdir()
     if args.initial_memory_root is not None:
@@ -730,6 +804,8 @@ def run_campaign(args: argparse.Namespace) -> dict[str, Any]:
             service.stop()
     payload = {
         "schema": CAMPAIGN_SCHEMA,
+        "experiment_id": args.experiment_id,
+        "planner": _planner_identity(args),
         "status": (
             "completed"
             if len(evaluation_rows) == len(TASKS) * len(EVALUATION_SEEDS)
@@ -762,6 +838,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--tasks", type=int, nargs="+", choices=[task.task for task in TASKS]
     )
     parser.add_argument("--bootstrap-only", action="store_true")
+    parser.add_argument("--experiment-id", default="exp00c")
     parser.add_argument("--run-root", type=Path)
     parser.add_argument("--memory-root", type=Path)
     parser.add_argument("--task", type=int, choices=[task.task for task in TASKS])
@@ -785,12 +862,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vla-endpoint")
     parser.add_argument("--sam3-endpoint")
     parser.add_argument("--gpu", type=int, default=1)
+    parser.add_argument("--planner", choices=("api", "codex"), default="codex")
     parser.add_argument("--model")
+    parser.add_argument("--base-url")
     parser.add_argument(
         "--reasoning-effort",
         choices=("minimal", "low", "medium", "high", "xhigh"),
         default="medium",
     )
+    parser.add_argument("--reasoning-extra-body", action="store_true")
+    parser.add_argument("--max-tokens", type=int, default=8192)
+    parser.add_argument("--no-images", action="store_true")
     parser.add_argument("--max-turns", type=int, default=100)
     parser.add_argument("--planner-timeout-s", type=int, default=1800)
     parser.add_argument("--bootstrap-timeout-s", type=int, default=7200)

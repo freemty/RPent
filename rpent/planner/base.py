@@ -1,3 +1,5 @@
+# Copyright 2026 RPent Contributors
+
 """Shared protocol for high-level reasoning backends."""
 
 from __future__ import annotations
@@ -108,6 +110,7 @@ def build_planner(
     base_url: str | None = None,
     model: str | None = None,
     reasoning_effort: str | None = None,
+    reasoning_extra_body: bool = False,
     max_tokens: int = 8192,
     planner_timeout_s: int | None = None,
     claude_code_max_budget_usd: float | None = None,
@@ -156,6 +159,8 @@ def build_planner(
             max_tokens=max_tokens,
             dashboard_events=dashboard_events,
             no_images=no_images,
+            reasoning_effort=reasoning_effort or "high",
+            reasoning_extra_body=reasoning_extra_body,
         )
     if planner_type == "claude_code":
         from rpent.planner.claude_code import ClaudeCodePlanner

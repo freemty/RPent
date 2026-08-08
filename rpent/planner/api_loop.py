@@ -1,3 +1,5 @@
+# Copyright 2026 RPent Contributors
+
 """Provider-independent tool-use agent loop built on pydantic-ai.
 
 The loop wraps the agent's :class:`~rpent.tools.toolkit.Toolkit` as
@@ -65,6 +67,8 @@ class ApiAgentLoop:
         model: Model,
         max_tokens: int = 8192,
         no_images: bool = False,
+        reasoning_effort: str = "high",
+        reasoning_extra_body: bool = False,
         *,
         dashboard_events: DashboardEventSink,
     ):
@@ -73,6 +77,8 @@ class ApiAgentLoop:
         self._max_tokens = max_tokens
         self._dashboard_events = dashboard_events
         self._no_images = no_images
+        self._reasoning_effort = reasoning_effort
+        self._reasoning_extra_body = reasoning_extra_body
 
     def solve(
         self,
@@ -108,15 +114,20 @@ class ApiAgentLoop:
         max_turns: int,
         input_queue: queue.Queue[str | None] | None = None,
     ) -> PlannerResult:
+        capabilities = [ProcessHistory(processor=_prune_history_images)]
+        if not self._reasoning_extra_body:
+            capabilities.insert(0, Thinking(effort=self._reasoning_effort))
         agent = Agent(
             self._model,
             instructions=system_prompt or None,
             tools=_build_tools(toolkit, no_images=self._no_images),
-            model_settings=_build_model_settings(self._model, self._max_tokens),
-            capabilities=[
-                Thinking(effort="high"),
-                ProcessHistory(processor=_prune_history_images),
-            ],
+            model_settings=_build_model_settings(
+                self._model,
+                self._max_tokens,
+                reasoning_effort=self._reasoning_effort,
+                reasoning_extra_body=self._reasoning_extra_body,
+            ),
+            capabilities=capabilities,
         )
 
         interactive = input_queue is not None
@@ -319,7 +330,13 @@ class ApiAgentLoop:
         )
 
 
-def _build_model_settings(model: Model, max_tokens: int) -> ModelSettings:
+def _build_model_settings(
+    model: Model,
+    max_tokens: int,
+    *,
+    reasoning_effort: str = "high",
+    reasoning_extra_body: bool = False,
+) -> ModelSettings:
     """Build model settings, enabling prompt caching for Anthropic models."""
     from pydantic_ai.models.anthropic import AnthropicModel, AnthropicModelSettings
 
@@ -329,8 +346,20 @@ def _build_model_settings(model: Model, max_tokens: int) -> ModelSettings:
             anthropic_cache_instructions=True,
             anthropic_cache_tool_definitions=True,
             anthropic_cache_messages=True,
+            extra_body=(
+                {"reasoning_effort": reasoning_effort}
+                if reasoning_extra_body
+                else None
+            ),
         )
-    return ModelSettings(max_tokens=max_tokens)
+    return ModelSettings(
+        max_tokens=max_tokens,
+        extra_body=(
+            {"reasoning_effort": reasoning_effort}
+            if reasoning_extra_body
+            else None
+        ),
+    )
 
 
 def _prune_history_images(messages: list[ModelMessage]) -> list[ModelMessage]:
