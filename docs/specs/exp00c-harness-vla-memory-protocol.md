@@ -3,14 +3,16 @@
 ## Overview
 
 Exp00C tests whether paper-style Harness VLA bootstrap memory transfers to fresh
-LIBERO-Pro sessions. It uses five preselected `libero_goal_task` tasks covering
-fixture actuation, pick-and-place, multi-stage composition, pushing, and precise
-relational placement. Selection is frozen before bootstrap.
+LIBERO-Pro sessions. The pilot freezes five mechanism-stratified
+`libero_goal_task` tasks before bootstrap: task 0 (fixture actuation), task 1
+(pick-and-place), task 3 (multi-stage composition), task 5 (contact-rich
+pushing), and task 8 (precise relational placement).
 
 The paper defines one seed-0 reference instance per task, reset-enabled
 exploration, Task Specific Memory, and held-out evaluation on seeds 1–10. It does
-not specify five bootstrap rounds. Exp00C therefore records five attempts as our
-fixed compute budget: one initial episode plus at most four resets.
+not specify five bootstrap rounds. Exp00C uses a smaller, explicitly
+paper-inspired compute budget: at most five attempts on the same seed-0 instance,
+then one evaluation each on held-out seeds 1–5.
 
 ## Bootstrap
 
@@ -36,14 +38,15 @@ for each task. No success means no fabricated Task Specific Memory.
 
 ## Fresh-Session Evaluation
 
-Run seeds 1–10 in a new planner process and workspace for every rollout. Copy in
+Run seeds 1–5 in a new planner process and workspace for every rollout. Copy in
 only the task-matched read-only memory package and frozen Global Memory. Do not
 expose bootstrap workspaces, transcripts, literal coordinates, reset tools, or
 prior conversation state. Re-ground all geometry from current RGB-D evidence.
 
 Report success only from `libero_terminated`, along with memory hashes, session
-IDs, primitive counts, VLA calls, and videos. A complete five-task evaluation is
-50 held-out rollouts.
+IDs, primitive counts, VLA calls, and videos. A complete five-task pilot is 25
+held-out rollouts. The five-seed cap is an Exp00C compute choice, not the paper's
+full evaluation protocol.
 
 ## Source
 

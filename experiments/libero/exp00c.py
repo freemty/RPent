@@ -12,11 +12,11 @@ from typing import Any
 
 SUITE = "libero_goal_task"
 REFERENCE_SEED = 0
-EVALUATION_SEEDS = tuple(range(1, 11))
+EVALUATION_SEEDS = tuple(range(1, 6))
 MAX_BOOTSTRAP_ATTEMPTS = 5
 RESET_BUDGET = MAX_BOOTSTRAP_ATTEMPTS - 1
 MAX_EPISODE_STEPS = 320
-PROTOCOL_SCHEMA = "rpent.exp00c-protocol.v1"
+PROTOCOL_SCHEMA = "rpent.exp00c-protocol.v3"
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,7 @@ def protocol_manifest() -> dict[str, Any]:
         "experiment": "exp00c",
         "suite": SUITE,
         "tasks": [asdict(task) for task in TASKS],
-        "selection_policy": "semantic mechanism coverage fixed before bootstrap",
+        "selection_policy": "five-task semantic mechanism coverage fixed before bootstrap",
         "bootstrap": {
             "reference_seed": REFERENCE_SEED,
             "max_attempts_per_task": MAX_BOOTSTRAP_ATTEMPTS,
@@ -80,8 +80,8 @@ def protocol_manifest() -> dict[str, Any]:
             "reset_primitive_available": False,
             "memory_read_only": True,
             "raw_bootstrap_workspace_visible": False,
-            "reported_rollouts_if_all_tasks_ready": len(TASKS)
-            * len(EVALUATION_SEEDS),
+            "five_seed_cap_is_experiment_choice_not_paper_claim": True,
+            "reported_rollouts_if_all_tasks_ready": len(TASKS) * len(EVALUATION_SEEDS),
         },
         "success": {
             "predicate": "libero_terminated",
@@ -100,8 +100,8 @@ def validate_protocol(payload: dict[str, Any]) -> None:
         raise ValueError("Exp00C requires five distinct representative tasks")
     if payload["bootstrap"]["reset_budget_per_task"] != 4:
         raise ValueError("five attempts require four bootstrap resets")
-    if payload["evaluation"]["seeds"] != list(range(1, 11)):
-        raise ValueError("paper-aligned evaluation requires held-out seeds 1-10")
+    if payload["evaluation"]["seeds"] != list(range(1, 6)):
+        raise ValueError("Exp00C pilot requires held-out seeds 1-5")
 
 
 def build_parser() -> argparse.ArgumentParser:

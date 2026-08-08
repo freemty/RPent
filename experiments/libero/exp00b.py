@@ -104,12 +104,34 @@ def _count_files(root: Path) -> int:
     return sum(path.is_file() for path in root.rglob("*")) if root.is_dir() else 0
 
 
-def preflight(args: argparse.Namespace, *, hash_checkpoint: bool = False) -> dict[str, Any]:
+def _agent_runtime_capabilities() -> dict[str, Any]:
+    """Check dependencies used by planner-side LIBERO primitives."""
+    try:
+        import scipy
+        from scipy.spatial.transform import Rotation  # noqa: F401
+    except Exception as exc:
+        return {
+            "python": sys.executable,
+            "orientation_primitives_ready": False,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    return {
+        "python": sys.executable,
+        "orientation_primitives_ready": True,
+        "scipy_version": scipy.__version__,
+        "error": None,
+    }
+
+
+def preflight(
+    args: argparse.Namespace, *, hash_checkpoint: bool = False
+) -> dict[str, Any]:
     """Validate pinned assets without mutating the runtime."""
     model = args.checkpoint / "model.safetensors"
     suite_bddl = args.data_root / "bddl_files" / SUITE
     suite_init = args.data_root / "init_files" / SUITE
     checks: dict[str, Any] = {
+        "agent_runtime": _agent_runtime_capabilities(),
         "libero_pro": {
             "path": str(args.libero_pro_root),
             "expected_revision": LIBERO_PRO_REVISION,
@@ -133,7 +155,9 @@ def preflight(args: argparse.Namespace, *, hash_checkpoint: bool = False) -> dic
             "expected_bytes": CHECKPOINT_BYTES,
             "actual_bytes": model.stat().st_size if model.is_file() else None,
             "expected_sha256": CHECKPOINT_SHA256,
-            "actual_sha256": _sha256(model) if hash_checkpoint and model.is_file() else None,
+            "actual_sha256": _sha256(model)
+            if hash_checkpoint and model.is_file()
+            else None,
         },
         "runtime": {
             "python": str(args.runtime_python),
@@ -156,9 +180,13 @@ def preflight(args: argparse.Namespace, *, hash_checkpoint: bool = False) -> dic
         and checks["data"]["bddl_files"] >= 10
         and checks["data"]["init_files"] >= 10
         and checks["checkpoint"]["actual_bytes"] == CHECKPOINT_BYTES
-        and (not hash_checkpoint or checks["checkpoint"]["actual_sha256"] == CHECKPOINT_SHA256)
+        and (
+            not hash_checkpoint
+            or checks["checkpoint"]["actual_sha256"] == CHECKPOINT_SHA256
+        )
         and checks["runtime"]["exists"]
         and checks["runtime"]["config_present"]
+        and checks["agent_runtime"]["orientation_primitives_ready"]
     )
     return {
         "schema": "rpent.exp00b-preflight.v1",
@@ -235,7 +263,9 @@ def reset_smoke(args: argparse.Namespace) -> dict[str, Any]:
             break
     return {
         "schema": "rpent.exp00b-reset-smoke.v1",
-        "status": "passed" if len(output) == 10 and all(x["ok"] for x in output) else "failed",
+        "status": "passed"
+        if len(output) == 10 and all(x["ok"] for x in output)
+        else "failed",
         "suite": SUITE,
         "seed": SUPPORT_SEED,
         "scored": False,
@@ -299,8 +329,7 @@ def summarize_support(scene_dirs: list[Path]) -> dict[str, Any]:
     rows.sort(key=lambda row: row["task"])
     successes = sum(bool(row["official_success"]) for row in rows)
     completed = sum(
-        row["verdict"] in {"official_success", "official_failure"}
-        for row in rows
+        row["verdict"] in {"official_success", "official_failure"} for row in rows
     )
     matrix_complete = (
         len(rows) == len(TASKS)
@@ -350,9 +379,7 @@ def compile_trajectory_video(
     command = [ffmpeg_path, "-hide_banner", "-loglevel", "error"]
     command.append("-y" if overwrite else "-n")
     if source_kind == "continuous_episode":
-        command.extend(
-            ["-i", str(source), "-c", "copy", "-movflags", "+faststart"]
-        )
+        command.extend(["-i", str(source), "-c", "copy", "-movflags", "+faststart"])
     else:
         command.extend(
             [
@@ -405,11 +432,17 @@ def compile_trajectory_videos(
                     overwrite=overwrite,
                 )
             )
-        except (FileNotFoundError, FileExistsError, subprocess.CalledProcessError) as exc:
+        except (
+            FileNotFoundError,
+            FileExistsError,
+            subprocess.CalledProcessError,
+        ) as exc:
             rows.append({"scene_dir": str(scene_dir), "error": str(exc)})
     return {
         "schema": "rpent.exp00b-trajectory-videos.v1",
-        "status": "completed" if rows and all("error" not in row for row in rows) else "failed",
+        "status": "completed"
+        if rows and all("error" not in row for row in rows)
+        else "failed",
         "videos": rows,
     }
 
@@ -456,10 +489,14 @@ def run_support(args: argparse.Namespace) -> dict[str, Any]:
         cmd=[
             str(args.runtime_python),
             str(repo_root / "robots/libero/vla_server.py"),
-            "--transport", "http",
-            "--host", host,
-            "--port", str(vla_port),
-            "--cuda-device", str(args.gpu),
+            "--transport",
+            "http",
+            "--host",
+            host,
+            "--port",
+            str(vla_port),
+            "--cuda-device",
+            str(args.gpu),
         ],
         env=env,
         log_path=str(args.output_root / "vla_server.log"),
@@ -469,10 +506,14 @@ def run_support(args: argparse.Namespace) -> dict[str, Any]:
         cmd=[
             str(args.runtime_python),
             str(repo_root / "robots/libero/sam3_server.py"),
-            "--transport", "http",
-            "--host", host,
-            "--port", str(sam_port),
-            "--cuda-device", str(args.gpu),
+            "--transport",
+            "http",
+            "--host",
+            host,
+            "--port",
+            str(sam_port),
+            "--cuda-device",
+            str(args.gpu),
         ],
         env=env,
         log_path=str(args.output_root / "sam3_server.log"),
@@ -488,22 +529,38 @@ def run_support(args: argparse.Namespace) -> dict[str, Any]:
             scene_dir = args.output_root / f"{SUITE}-t{task:02d}-s{SUPPORT_SEED}"
             command = [
                 sys.executable,
-                "-m", "rpent.cli.main",
-                "--env", "libero",
-                "--libero-type", "pro",
-                "--suite", SUITE,
-                "--task", str(task),
-                "--seed", str(SUPPORT_SEED),
-                "--max-episode-steps", str(MAX_EPISODE_STEPS),
-                "--planner", "codex",
-                "--reasoning-effort", args.reasoning_effort,
-                "--max-turns", str(args.max_turns),
-                "--planner-timeout-s", str(args.planner_timeout_s),
-                "--service-python", str(args.runtime_python),
-                "--vla-endpoint", f"http://{host}:{vla_port}",
-                "--sam3-endpoint", f"http://{host}:{sam_port}",
-                "--cuda-device", str(args.gpu),
-                "--output-dir", str(scene_dir),
+                "-m",
+                "rpent.cli.main",
+                "--env",
+                "libero",
+                "--libero-type",
+                "pro",
+                "--suite",
+                SUITE,
+                "--task",
+                str(task),
+                "--seed",
+                str(SUPPORT_SEED),
+                "--max-episode-steps",
+                str(MAX_EPISODE_STEPS),
+                "--planner",
+                "codex",
+                "--reasoning-effort",
+                args.reasoning_effort,
+                "--max-turns",
+                str(args.max_turns),
+                "--planner-timeout-s",
+                str(args.planner_timeout_s),
+                "--service-python",
+                str(args.runtime_python),
+                "--vla-endpoint",
+                f"http://{host}:{vla_port}",
+                "--sam3-endpoint",
+                f"http://{host}:{sam_port}",
+                "--cuda-device",
+                str(args.gpu),
+                "--output-dir",
+                str(scene_dir),
             ]
             if args.model:
                 command.extend(["--model", args.model])
@@ -514,15 +571,17 @@ def run_support(args: argparse.Namespace) -> dict[str, Any]:
                 check=False,
                 timeout=args.episode_timeout_s,
             )
-            rows.append({
-                "task": task,
-                "seed": SUPPORT_SEED,
-                "scored": False,
-                "output_dir": str(scene_dir),
-                "returncode": result.returncode,
-                "elapsed_s": round(time.monotonic() - started_at, 1),
-                **read_episode_verdict(scene_dir),
-            })
+            rows.append(
+                {
+                    "task": task,
+                    "seed": SUPPORT_SEED,
+                    "scored": False,
+                    "output_dir": str(scene_dir),
+                    "returncode": result.returncode,
+                    "elapsed_s": round(time.monotonic() - started_at, 1),
+                    **read_episode_verdict(scene_dir),
+                }
+            )
             if result.returncode and args.fail_fast:
                 break
     finally:
@@ -531,7 +590,8 @@ def run_support(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "schema": "rpent.exp00b-support-run.v1",
         "status": (
-            "completed" if len(rows) == len(chosen) and all(not row["returncode"] for row in rows)
+            "completed"
+            if len(rows) == len(chosen) and all(not row["returncode"] for row in rows)
             else "failed"
         ),
         "suite": SUITE,
@@ -544,12 +604,18 @@ def run_support(args: argparse.Namespace) -> dict[str, Any]:
 def common_path_args(args: argparse.Namespace) -> list[str]:
     """Serialize pinned paths for an isolated child."""
     return [
-        "--runtime-python", str(args.runtime_python),
-        "--libero-pro-root", str(args.libero_pro_root),
-        "--rlinf-root", str(args.rlinf_root),
-        "--data-root", str(args.data_root),
-        "--checkpoint", str(args.checkpoint),
-        "--libero-config", str(args.libero_config),
+        "--runtime-python",
+        str(args.runtime_python),
+        "--libero-pro-root",
+        str(args.libero_pro_root),
+        "--rlinf-root",
+        str(args.rlinf_root),
+        "--data-root",
+        str(args.data_root),
+        "--checkpoint",
+        str(args.checkpoint),
+        "--libero-config",
+        str(args.libero_config),
     ]
 
 
@@ -596,9 +662,7 @@ def _reset_one(args: argparse.Namespace) -> int:
             "camera_smoke": {
                 "rgb_shape": list(np.asarray(rgb).shape),
                 "depth_shape": list(np.asarray(depth).shape),
-                "intrinsic_shape": list(
-                    np.asarray(camera_meta["intrinsic_K"]).shape
-                ),
+                "intrinsic_shape": list(np.asarray(camera_meta["intrinsic_K"]).shape),
                 "extrinsic_shape": list(
                     np.asarray(camera_meta["extrinsic_cam2world"]).shape
                 ),
@@ -624,8 +688,7 @@ def _defaults() -> dict[str, Path]:
             "libero-pro-data-c86fc3b8293185a6f373677018ff3e37f8391602"
         ),
         "checkpoint": Path(
-            "/data1/ybyang/huggingface/harness-vla/"
-            "rlinf-pi05-libero-130-fullshot-sft"
+            "/data1/ybyang/huggingface/harness-vla/rlinf-pi05-libero-130-fullshot-sft"
         ),
         "libero_config": exp_root / "runtime/libero-config",
         "sam_checkpoint": Path("/data1/ybyang/harness-vla/models/sam3/sam3.pt"),
@@ -640,18 +703,31 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "command",
         choices=[
-            "manifest", "preflight", "reset-smoke", "run-support",
-            "summarize-support", "compile-videos", "_reset-one",
+            "manifest",
+            "preflight",
+            "reset-smoke",
+            "run-support",
+            "summarize-support",
+            "compile-videos",
+            "_reset-one",
         ],
     )
-    parser.add_argument("--runtime-python", type=Path, default=defaults["runtime_python"])
-    parser.add_argument("--libero-pro-root", type=Path, default=defaults["libero_pro_root"])
+    parser.add_argument(
+        "--runtime-python", type=Path, default=defaults["runtime_python"]
+    )
+    parser.add_argument(
+        "--libero-pro-root", type=Path, default=defaults["libero_pro_root"]
+    )
     parser.add_argument("--rlinf-root", type=Path, default=defaults["rlinf_root"])
     parser.add_argument("--data-root", type=Path, default=defaults["data_root"])
     parser.add_argument("--checkpoint", type=Path, default=defaults["checkpoint"])
     parser.add_argument("--libero-config", type=Path, default=defaults["libero_config"])
-    parser.add_argument("--sam-checkpoint", type=Path, default=defaults["sam_checkpoint"])
-    parser.add_argument("--openpi-data-home", type=Path, default=defaults["openpi_data_home"])
+    parser.add_argument(
+        "--sam-checkpoint", type=Path, default=defaults["sam_checkpoint"]
+    )
+    parser.add_argument(
+        "--openpi-data-home", type=Path, default=defaults["openpi_data_home"]
+    )
     parser.add_argument("--gpu", type=int, default=1)
     parser.add_argument("--task", type=int, choices=range(10))
     parser.add_argument("--tasks", type=int, nargs="*")

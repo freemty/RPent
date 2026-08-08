@@ -61,7 +61,7 @@ revisions for scientific comparisons.
 
 ## Specs
 
-- `docs/specs/exp00c-harness-vla-memory-protocol.md` — frozen five-task
+- `docs/specs/exp00c-harness-vla-memory-protocol.md` — frozen five-task pilot
   bootstrap, memory, and fresh-session evaluation contract
 
 ## Knowhow
