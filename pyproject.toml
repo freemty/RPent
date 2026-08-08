@@ -58,6 +58,7 @@ openpi = [
 ]
 libero = [
     "rlinf-libero",
+    "scipy>=1.10",
 ]
 libero-pro = [
     "rpent[libero]",

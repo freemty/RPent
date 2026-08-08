@@ -1,4 +1,7 @@
+# Copyright 2026 RPent Contributors
+
 """LIBERO + OpenPI tool implementation."""
+
 from __future__ import annotations
 
 import json
@@ -139,7 +142,7 @@ class LiberoPrimitives:
 
     def save_frame_slice(self, start: int, path: str, fps: int = 20):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        frames = list(self._frames[int(start):])
+        frames = list(self._frames[int(start) :])
         n = len(frames)
         if n > 0:
             imageio.mimwrite(path, frames, fps=fps)
@@ -180,10 +183,10 @@ class LiberoPrimitives:
         # runs in a single env.chunk_step RPC; the env owns the per-step
         # loop server-side.
         if not self._recording:
-            chunk_obs,  _r, _t, _tr, _i = self.env.chunk_step(actions)
+            chunk_obs, _r, _t, _tr, _i = self.env.chunk_step(actions)
             obs = chunk_obs[-1] if self.env.return_all_frames else chunk_obs
         else:
-            chunk_obs,  _r, _t, _tr, _i = self.env.chunk_step(
+            chunk_obs, _r, _t, _tr, _i = self.env.chunk_step(
                 actions, return_all_frames=True
             )
             for obs in chunk_obs:
@@ -323,6 +326,8 @@ class LiberoPrimitives:
         action_scale: float = 0.05,
         target_yaw: float | None = None,
         yaw_step_clip: float = 0.10,
+        stall_window: int = 12,
+        stall_epsilon: float = 0.001,
     ) -> dict:
         """Scripted EEF servo to a world-frame target xyz.
 
@@ -331,19 +336,36 @@ class LiberoPrimitives:
         by ``action_scale`` (so ``action=1.0`` -> ~5 cm per env step).
         ``gripper``: +1.0 keeps it closed (holding object), -1.0 opens.
         """
+        if stall_window < 2:
+            raise ValueError("stall_window must be at least 2")
+        if stall_epsilon < 0:
+            raise ValueError("stall_epsilon must be non-negative")
         target = np.asarray(_normalize_xyz(xyz), dtype=np.float32)
         traj = []
+        distance_history: list[float] = []
+        actions_used = 0
+        stalled = False
+        stall_progress = None
         for step in range(max_steps):
             cur = self._last_obs_eef_pos
             diff = target - cur
             dist = float(np.linalg.norm(diff))
-            traj.append({
-                "step": step,
-                "eef_pos": [round(float(x), 4) for x in cur],
-                "dist_to_target_m": round(dist, 4),
-            })
+            traj.append(
+                {
+                    "step": step,
+                    "eef_pos": [round(float(x), 4) for x in cur],
+                    "dist_to_target_m": round(dist, 4),
+                }
+            )
             if dist < tol:
                 break
+            distance_history.append(dist)
+            if len(distance_history) >= stall_window:
+                recent = distance_history[-stall_window:]
+                stall_progress = recent[0] - recent[-1]
+                if stall_progress < stall_epsilon:
+                    stalled = True
+                    break
             step_dxyz = np.clip(diff, -step_clip, step_clip)
             action = np.zeros(7, dtype=np.float32)
             action[:3] = step_dxyz / action_scale  # -> roughly [-0.5, 0.5]
@@ -355,6 +377,7 @@ class LiberoPrimitives:
                 # gripper-down configs (R[2,2]≈-1) and silently flips the
                 # commanded rotation direction. See feedback_rotate_wrist_yaw_sign.
                 from scipy.spatial.transform import Rotation as _R
+
                 q = self.env.raw_obs()["robot0_eef_quat"]
                 _R_mat = _R.from_quat([q[0], q[1], q[2], q[3]]).as_matrix()
                 cur_yaw = float(np.arctan2(_R_mat[1, 0], _R_mat[0, 0]))
@@ -363,6 +386,7 @@ class LiberoPrimitives:
                 action[5] = float(np.clip(step_dyaw / 0.10, -1.0, 1.0))
             action[6] = gripper
             self._step_env(action)
+            actions_used += 1
             if self.env.episode_terminated or self.env.episode_truncated:
                 break
         final = self._last_obs_eef_pos
@@ -371,8 +395,19 @@ class LiberoPrimitives:
             "target_xyz": [float(x) for x in target],
             "final_eef_pos": [round(float(x), 4) for x in final],
             "final_dist_m": round(float(np.linalg.norm(target - final)), 4),
-            "steps_used": len(traj),
+            "steps_used": actions_used,
             "max_steps": max_steps,
+            "stalled": stalled,
+            "stall_window": stall_window,
+            "stall_progress_m": (
+                round(float(stall_progress), 4) if stall_progress is not None else None
+            ),
+            "suggested_recovery": (
+                "Re-localize, then use move_pose to co-vary position and "
+                "orientation; do not repeat the same move_to."
+                if stalled
+                else None
+            ),
             "libero_terminated": self.env.episode_terminated,
         }
 
@@ -444,7 +479,9 @@ class LiberoPrimitives:
             "start_yaw": round(start_yaw, 4),
             "target_yaw": round(float(target_yaw), 4),
             "final_yaw": round(final_yaw, 4),
-            "final_err": round(float((target_yaw - final_yaw + np.pi) % (2 * np.pi) - np.pi), 4),
+            "final_err": round(
+                float((target_yaw - final_yaw + np.pi) % (2 * np.pi) - np.pi), 4
+            ),
             "steps_used": len(traj),
             "libero_terminated": self.env.episode_terminated,
         }
@@ -494,8 +531,7 @@ class LiberoPrimitives:
         raw = self.env.raw_obs()
         start_pitch = _pitch_of(raw["robot0_eef_quat"])
         if target_pitch is None and delta_pitch is None:
-            return {"name": "rotate_pitch",
-                    "error": "need target_pitch or delta_pitch"}
+            return {"name": "rotate_pitch", "error": "need target_pitch or delta_pitch"}
         if target_pitch is None:
             target_pitch = start_pitch + float(delta_pitch)
 
@@ -505,9 +541,9 @@ class LiberoPrimitives:
             cur_pitch = _pitch_of(raw["robot0_eef_quat"])
             err = float(target_pitch - cur_pitch)
             err = (err + np.pi) % (2 * np.pi) - np.pi
-            traj.append({"step": step,
-                         "pitch": round(cur_pitch, 4),
-                         "err": round(err, 4)})
+            traj.append(
+                {"step": step, "pitch": round(cur_pitch, 4), "err": round(err, 4)}
+            )
             if abs(err) < tol:
                 break
             step_dpitch = float(np.clip(err, -step_clip, step_clip))
@@ -524,8 +560,9 @@ class LiberoPrimitives:
             "start_pitch": round(start_pitch, 4),
             "target_pitch": round(float(target_pitch), 4),
             "final_pitch": round(final_pitch, 4),
-            "final_err": round(float(
-                (target_pitch - final_pitch + np.pi) % (2 * np.pi) - np.pi), 4),
+            "final_err": round(
+                float((target_pitch - final_pitch + np.pi) % (2 * np.pi) - np.pi), 4
+            ),
             "steps_used": len(traj),
             "libero_terminated": self.env.episode_terminated,
         }
@@ -544,6 +581,8 @@ class LiberoPrimitives:
         ori_tol: float = 0.05,
         action_scale: float = 0.05,
         max_steps: int = 150,
+        stall_window: int = 12,
+        stall_epsilon: float = 0.001,
     ) -> dict:
         """Servo position AND orientation (pitch + yaw) SIMULTANEOUSLY.
 
@@ -564,29 +603,61 @@ class LiberoPrimitives:
             R = _R.from_quat([q[0], q[1], q[2], q[3]]).as_matrix()
             return float(np.arctan2(R[1, 0], R[0, 0]))
 
+        if stall_window < 2:
+            raise ValueError("stall_window must be at least 2")
+        if stall_epsilon < 0:
+            raise ValueError("stall_epsilon must be non-negative")
         target = np.asarray(_normalize_xyz(xyz), dtype=np.float32)
         traj = []
-        step = 0
+        error_history: list[float] = []
+        actions_used = 0
+        stalled = False
+        stall_progress = None
         for step in range(max_steps):
             cur = self._last_obs_eef_pos
             q = self.env.raw_obs()["robot0_eef_quat"]
             diff = target - cur
             dist = float(np.linalg.norm(diff))
-            p_err = 0.0 if target_pitch is None else \
-                float((target_pitch - _pitch_of(q) + np.pi) % (2 * np.pi) - np.pi)
-            y_err = 0.0 if target_yaw is None else \
-                float((target_yaw - _yaw_of(q) + np.pi) % (2 * np.pi) - np.pi)
-            traj.append({"step": step, "eef": [round(float(x), 4) for x in cur],
-                         "dist": round(dist, 4), "p_err": round(p_err, 3)})
+            p_err = (
+                0.0
+                if target_pitch is None
+                else float((target_pitch - _pitch_of(q) + np.pi) % (2 * np.pi) - np.pi)
+            )
+            y_err = (
+                0.0
+                if target_yaw is None
+                else float((target_yaw - _yaw_of(q) + np.pi) % (2 * np.pi) - np.pi)
+            )
+            traj.append(
+                {
+                    "step": step,
+                    "eef": [round(float(x), 4) for x in cur],
+                    "dist": round(dist, 4),
+                    "p_err": round(p_err, 3),
+                }
+            )
             if dist < tol and abs(p_err) < ori_tol and abs(y_err) < ori_tol:
                 break
+            combined_error = dist + 0.05 * (abs(p_err) + abs(y_err))
+            error_history.append(combined_error)
+            if len(error_history) >= stall_window:
+                recent = error_history[-stall_window:]
+                stall_progress = recent[0] - recent[-1]
+                if stall_progress < stall_epsilon:
+                    stalled = True
+                    break
             action = np.zeros(7, dtype=np.float32)
             sd = np.clip(diff, -step_clip, step_clip)
             action[:3] = np.clip(sd / action_scale, -1.0, 1.0)
-            action[3] = float(np.clip(np.clip(p_err, -pitch_step, pitch_step) / 0.10, -1.0, 1.0))
-            action[5] = float(np.clip(np.clip(y_err, -yaw_step, yaw_step) / 0.10, -1.0, 1.0))
+            action[3] = float(
+                np.clip(np.clip(p_err, -pitch_step, pitch_step) / 0.10, -1.0, 1.0)
+            )
+            action[5] = float(
+                np.clip(np.clip(y_err, -yaw_step, yaw_step) / 0.10, -1.0, 1.0)
+            )
             action[6] = float(gripper)
             self._step_env(action)
+            actions_used += 1
             if self.env.episode_terminated or self.env.episode_truncated:
                 break
         final = self._last_obs_eef_pos
@@ -596,7 +667,19 @@ class LiberoPrimitives:
             "final_eef_pos": [round(float(x), 4) for x in final],
             "final_dist_m": round(float(np.linalg.norm(target - final)), 4),
             "final_pitch": round(_pitch_of(fq), 4),
-            "steps_used": step + 1,
+            "final_yaw": round(_yaw_of(fq), 4),
+            "steps_used": actions_used,
+            "stalled": stalled,
+            "stall_window": stall_window,
+            "stall_progress_m_equiv": (
+                round(float(stall_progress), 4) if stall_progress is not None else None
+            ),
+            "suggested_recovery": (
+                "Re-localize and change the approach waypoint or orientation; "
+                "do not repeat the same move_pose."
+                if stalled
+                else None
+            ),
             "libero_terminated": self.env.episode_terminated,
         }
 
@@ -885,8 +968,12 @@ def _world_from_depth(depth_metric: np.ndarray, camera_meta: dict) -> np.ndarray
     return (camera_points @ extrinsic.T)[..., :3]
 
 
-def dump_state(primitives: LiberoPrimitives, output_dir: str, step_idx: int,
-               log: dict | None = None) -> dict:
+def dump_state(
+    primitives: LiberoPrimitives,
+    output_dir: str,
+    step_idx: int,
+    log: dict | None = None,
+) -> dict:
     """Dump state snapshot, images, and depth for step *step_idx*.
 
     Writes:
@@ -929,17 +1016,28 @@ def dump_state(primitives: LiberoPrimitives, output_dir: str, step_idx: int,
         ),
     }
     imageio.imwrite(
-        artifact_path(output_dir, "policy_image", step=step_idx, camera="agentview", resolution="low"),
+        artifact_path(
+            output_dir,
+            "policy_image",
+            step=step_idx,
+            camera="agentview",
+            resolution="low",
+        ),
         primitives._last_obs["main_images"],
     )
 
     # --- camera calibration (static for agentview): fetch metadata as needed ---
-    agentview_meta = primitives.env.get_camera_meta(
-        camera_name="agentview",
-        height=256,
-        width=256,
-    ) or {}
-    camera_meta_path = artifact_path(output_dir, "metadata", camera="agentview", resolution="low")
+    agentview_meta = (
+        primitives.env.get_camera_meta(
+            camera_name="agentview",
+            height=256,
+            width=256,
+        )
+        or {}
+    )
+    camera_meta_path = artifact_path(
+        output_dir, "metadata", camera="agentview", resolution="low"
+    )
     if agentview_meta and not camera_meta_path.exists():
         cam_meta_out = dict(agentview_meta)
         cam_meta_out["projection"] = (
@@ -966,7 +1064,16 @@ def dump_state(primitives: LiberoPrimitives, output_dir: str, step_idx: int,
             ci = np.asarray(ci)
             if ci.dtype != np.uint8:
                 ci = ci.astype(np.uint8)
-            imageio.imwrite(artifact_path(output_dir, "image", step=step_idx, camera="agentview", resolution="low"), ci[::-1])
+            imageio.imwrite(
+                artifact_path(
+                    output_dir,
+                    "image",
+                    step=step_idx,
+                    camera="agentview",
+                    resolution="low",
+                ),
+                ci[::-1],
+            )
     except Exception as e:
         logger.warning("image_cam dump failed: %s", e)
 
@@ -984,12 +1091,24 @@ def dump_state(primitives: LiberoPrimitives, output_dir: str, step_idx: int,
             # image_NN.png — see camera_meta note).
             d = _metric_depth(d, agentview_meta)[::-1]
             np.save(
-                artifact_path(output_dir, "depth", step=step_idx, camera="agentview", resolution="low"),
+                artifact_path(
+                    output_dir,
+                    "depth",
+                    step=step_idx,
+                    camera="agentview",
+                    resolution="low",
+                ),
                 d.astype(np.float32),
             )
             world = _world_from_depth(d, agentview_meta).astype(np.float32)
             np.save(
-                artifact_path(output_dir, "world", step=step_idx, camera="agentview", resolution="low"),
+                artifact_path(
+                    output_dir,
+                    "world",
+                    step=step_idx,
+                    camera="agentview",
+                    resolution="low",
+                ),
                 world,
             )
             agent_world_map = _artifact_relative_path(
@@ -1007,7 +1126,12 @@ def dump_state(primitives: LiberoPrimitives, output_dir: str, step_idx: int,
             wimg = np.asarray(wimg)
             if wimg.dtype != np.uint8:
                 wimg = wimg.astype(np.uint8)
-            imageio.imwrite(artifact_path(output_dir, "image", step=step_idx, camera="wrist", resolution="low"), wimg[::-1])
+            imageio.imwrite(
+                artifact_path(
+                    output_dir, "image", step=step_idx, camera="wrist", resolution="low"
+                ),
+                wimg[::-1],
+            )
     except Exception as e:
         logger.warning("wrist image dump failed: %s", e)
 
@@ -1028,12 +1152,24 @@ def dump_state(primitives: LiberoPrimitives, output_dir: str, step_idx: int,
             else:
                 wdpt_metric = _metric_depth(wdpt_arr, wmeta)[::-1]
                 np.save(
-                    artifact_path(output_dir, "depth", step=step_idx, camera="wrist", resolution="low"),
+                    artifact_path(
+                        output_dir,
+                        "depth",
+                        step=step_idx,
+                        camera="wrist",
+                        resolution="low",
+                    ),
                     wdpt_metric.astype(np.float32),
                 )
                 world_w = _world_from_depth(wdpt_metric, wmeta).astype(np.float32)
                 np.save(
-                    artifact_path(output_dir, "world", step=step_idx, camera="wrist", resolution="low"),
+                    artifact_path(
+                        output_dir,
+                        "world",
+                        step=step_idx,
+                        camera="wrist",
+                        resolution="low",
+                    ),
                     world_w,
                 )
                 wrist_world_map = _artifact_relative_path(
@@ -1048,7 +1184,13 @@ def dump_state(primitives: LiberoPrimitives, output_dir: str, step_idx: int,
                     "agentview world_NN.npy."
                 )
                 with open(
-                    artifact_path(output_dir, "metadata", step=step_idx, camera="wrist", resolution="low"),
+                    artifact_path(
+                        output_dir,
+                        "metadata",
+                        step=step_idx,
+                        camera="wrist",
+                        resolution="low",
+                    ),
                     "w",
                 ) as f:
                     json.dump(wmeta_out, f, indent=2)
@@ -1066,7 +1208,13 @@ def dump_state(primitives: LiberoPrimitives, output_dir: str, step_idx: int,
         if meta_hi is None:
             raise RuntimeError("agentview camera metadata missing")
         imageio.imwrite(
-            artifact_path(output_dir, "image", step=step_idx, camera="agentview", resolution="high"),
+            artifact_path(
+                output_dir,
+                "image",
+                step=step_idx,
+                camera="agentview",
+                resolution="high",
+            ),
             np.asarray(rgb_hi)[::-1],
         )
         world_hi = _world_from_depth(
@@ -1074,7 +1222,13 @@ def dump_state(primitives: LiberoPrimitives, output_dir: str, step_idx: int,
             meta_hi,
         ).astype(np.float16)
         np.save(
-            artifact_path(output_dir, "world", step=step_idx, camera="agentview", resolution="high"),
+            artifact_path(
+                output_dir,
+                "world",
+                step=step_idx,
+                camera="agentview",
+                resolution="high",
+            ),
             world_hi,
         )
         agent_world_map_hi = _artifact_relative_path(
@@ -1090,13 +1244,13 @@ def dump_state(primitives: LiberoPrimitives, output_dir: str, step_idx: int,
             width=1024,
             depth=True,
         )
-        meta_wrist_hi = primitives.env.get_camera_meta(
-            "robot0_eye_in_hand", 1024, 1024
-        )
+        meta_wrist_hi = primitives.env.get_camera_meta("robot0_eye_in_hand", 1024, 1024)
         if meta_wrist_hi is None:
             raise RuntimeError("robot0_eye_in_hand camera metadata missing")
         imageio.imwrite(
-            artifact_path(output_dir, "image", step=step_idx, camera="wrist", resolution="high"),
+            artifact_path(
+                output_dir, "image", step=step_idx, camera="wrist", resolution="high"
+            ),
             np.asarray(rgb_wrist_hi)[::-1],
         )
         world_wrist_hi = _world_from_depth(
@@ -1104,21 +1258,37 @@ def dump_state(primitives: LiberoPrimitives, output_dir: str, step_idx: int,
             meta_wrist_hi,
         ).astype(np.float16)
         np.save(
-            artifact_path(output_dir, "world", step=step_idx, camera="wrist", resolution="high"),
+            artifact_path(
+                output_dir, "world", step=step_idx, camera="wrist", resolution="high"
+            ),
             world_wrist_hi,
         )
-        wrist_world_map_hi = _artifact_relative_path(
-            step_idx, "wrist", "high", "world"
-        )
+        wrist_world_map_hi = _artifact_relative_path(step_idx, "wrist", "high", "world")
     except Exception as e:
         logger.warning("wrist high-res dump failed: %s", e)
 
     for old_step in range(max(0, int(step_idx) - 4)):
         for path in (
-            artifact_path(output_dir, "image", step=old_step, camera="agentview", resolution="high"),
-            artifact_path(output_dir, "world", step=old_step, camera="agentview", resolution="high"),
-            artifact_path(output_dir, "image", step=old_step, camera="wrist", resolution="high"),
-            artifact_path(output_dir, "world", step=old_step, camera="wrist", resolution="high"),
+            artifact_path(
+                output_dir,
+                "image",
+                step=old_step,
+                camera="agentview",
+                resolution="high",
+            ),
+            artifact_path(
+                output_dir,
+                "world",
+                step=old_step,
+                camera="agentview",
+                resolution="high",
+            ),
+            artifact_path(
+                output_dir, "image", step=old_step, camera="wrist", resolution="high"
+            ),
+            artifact_path(
+                output_dir, "world", step=old_step, camera="wrist", resolution="high"
+            ),
         ):
             try:
                 os.unlink(path)
@@ -1214,15 +1384,38 @@ TOOLS_SPEC = [
                     "type": "number",
                     "description": "Gripper command: -1 open, +1 close (default -1)",
                 },
-                "tol": {"type": "number", "description": "Position tolerance, m (default 0.012)"},
-                "step_clip": {"type": "number", "description": "Per-step Δxyz cap before action_scale, m (default 0.025)"},
-                "max_steps": {"type": "integer", "description": "Step budget (default 80)"},
-                "action_scale": {"type": "number", "description": "OSC action scale (default 0.05)"},
+                "tol": {
+                    "type": "number",
+                    "description": "Position tolerance, m (default 0.012)",
+                },
+                "step_clip": {
+                    "type": "number",
+                    "description": "Per-step Δxyz cap before action_scale, m (default 0.025)",
+                },
+                "max_steps": {
+                    "type": "integer",
+                    "description": "Step budget (default 80)",
+                },
+                "action_scale": {
+                    "type": "number",
+                    "description": "OSC action scale (default 0.05)",
+                },
                 "target_yaw": {
                     "type": ["number", "null"],
                     "description": "Optional world-frame yaw target in radians",
                 },
-                "yaw_step_clip": {"type": "number", "description": "Per-step yaw clip, rad (default 0.10)"},
+                "yaw_step_clip": {
+                    "type": "number",
+                    "description": "Per-step yaw clip, rad (default 0.10)",
+                },
+                "stall_window": {
+                    "type": "integer",
+                    "description": "No-progress window before stopping (default 12)",
+                },
+                "stall_epsilon": {
+                    "type": "number",
+                    "description": "Minimum progress across stall window, m (default 0.001)",
+                },
             },
             "required": ["xyz"],
         },
@@ -1241,9 +1434,18 @@ TOOLS_SPEC = [
                     "type": "string",
                     "description": "Pi0 prompt (e.g. 'pick up the akita black bowl').",
                 },
-                "max_chunks": {"type": "integer", "description": "Action-chunk budget (default 24)"},
-                "lift_thresh": {"type": "number", "description": "EEF post-descent ascent threshold for success, m (default 0.05)"},
-                "gripper_closed_thresh": {"type": "number", "description": "Finger-separation closed threshold (default 0.06)"},
+                "max_chunks": {
+                    "type": "integer",
+                    "description": "Action-chunk budget (default 24)",
+                },
+                "lift_thresh": {
+                    "type": "number",
+                    "description": "EEF post-descent ascent threshold for success, m (default 0.05)",
+                },
+                "gripper_closed_thresh": {
+                    "type": "number",
+                    "description": "Finger-separation closed threshold (default 0.06)",
+                },
             },
             "required": ["prompt"],
         },
@@ -1265,7 +1467,10 @@ TOOLS_SPEC = [
                     "type": "string",
                     "description": "Contact-skill prompt, e.g. 'turn on the stove'.",
                 },
-                "max_chunks": {"type": "integer", "description": "Action-chunk budget (default 20)"},
+                "max_chunks": {
+                    "type": "integer",
+                    "description": "Action-chunk budget (default 20)",
+                },
             },
             "required": ["prompt"],
         },
@@ -1280,7 +1485,10 @@ TOOLS_SPEC = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "max_steps": {"type": "integer", "description": "Step budget (default 20)"},
+                "max_steps": {
+                    "type": "integer",
+                    "description": "Step budget (default 20)",
+                },
             },
         },
     },
@@ -1297,7 +1505,10 @@ TOOLS_SPEC = [
                     "type": "number",
                     "description": "Gripper command: -1 open, +1 close (default -1)",
                 },
-                "steps": {"type": "integer", "description": "Number of env steps (default 5)"},
+                "steps": {
+                    "type": "integer",
+                    "description": "Number of env steps (default 5)",
+                },
             },
         },
     },
@@ -1310,12 +1521,30 @@ TOOLS_SPEC = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "target_yaw": {"type": ["number", "null"], "description": "Absolute world-frame yaw target, rad"},
-                "delta_yaw": {"type": ["number", "null"], "description": "Relative yaw delta, rad"},
-                "gripper": {"type": "number", "description": "Gripper command held during rotation (default +1)"},
-                "max_steps": {"type": "integer", "description": "Step budget (default 40)"},
-                "tol": {"type": "number", "description": "Yaw tolerance, rad (default 0.02)"},
-                "step_clip": {"type": "number", "description": "Per-step yaw clip, rad (default 0.10)"},
+                "target_yaw": {
+                    "type": ["number", "null"],
+                    "description": "Absolute world-frame yaw target, rad",
+                },
+                "delta_yaw": {
+                    "type": ["number", "null"],
+                    "description": "Relative yaw delta, rad",
+                },
+                "gripper": {
+                    "type": "number",
+                    "description": "Gripper command held during rotation (default +1)",
+                },
+                "max_steps": {
+                    "type": "integer",
+                    "description": "Step budget (default 40)",
+                },
+                "tol": {
+                    "type": "number",
+                    "description": "Yaw tolerance, rad (default 0.02)",
+                },
+                "step_clip": {
+                    "type": "number",
+                    "description": "Per-step yaw clip, rad (default 0.10)",
+                },
             },
         },
     },
@@ -1331,12 +1560,30 @@ TOOLS_SPEC = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "target_pitch": {"type": ["number", "null"], "description": "Absolute world-frame pitch target, rad"},
-                "delta_pitch": {"type": ["number", "null"], "description": "Relative pitch delta, rad"},
-                "gripper": {"type": "number", "description": "Gripper command held during rotation (default +1)"},
-                "max_steps": {"type": "integer", "description": "Step budget (default 40)"},
-                "tol": {"type": "number", "description": "Pitch tolerance, rad (default 0.02)"},
-                "step_clip": {"type": "number", "description": "Per-step pitch clip, rad (default 0.10)"},
+                "target_pitch": {
+                    "type": ["number", "null"],
+                    "description": "Absolute world-frame pitch target, rad",
+                },
+                "delta_pitch": {
+                    "type": ["number", "null"],
+                    "description": "Relative pitch delta, rad",
+                },
+                "gripper": {
+                    "type": "number",
+                    "description": "Gripper command held during rotation (default +1)",
+                },
+                "max_steps": {
+                    "type": "integer",
+                    "description": "Step budget (default 40)",
+                },
+                "tol": {
+                    "type": "number",
+                    "description": "Pitch tolerance, rad (default 0.02)",
+                },
+                "step_clip": {
+                    "type": "number",
+                    "description": "Per-step pitch clip, rad (default 0.10)",
+                },
             },
         },
     },
@@ -1359,16 +1606,54 @@ TOOLS_SPEC = [
                     "minItems": 3,
                     "maxItems": 3,
                 },
-                "target_pitch": {"type": ["number", "null"], "description": "Absolute pitch target, rad"},
-                "target_yaw": {"type": ["number", "null"], "description": "Absolute yaw target, rad"},
-                "gripper": {"type": "number", "description": "Gripper command held during the move (default -1)"},
-                "step_clip": {"type": "number", "description": "Per-step Δxyz cap, m (default 0.02)"},
-                "pitch_step": {"type": "number", "description": "Per-step pitch clip, rad (default 0.08)"},
-                "yaw_step": {"type": "number", "description": "Per-step yaw clip, rad (default 0.08)"},
-                "tol": {"type": "number", "description": "Position tolerance, m (default 0.012)"},
-                "ori_tol": {"type": "number", "description": "Orientation tolerance, rad (default 0.05)"},
-                "action_scale": {"type": "number", "description": "OSC action scale (default 0.05)"},
-                "max_steps": {"type": "integer", "description": "Step budget (default 150)"},
+                "target_pitch": {
+                    "type": ["number", "null"],
+                    "description": "Absolute pitch target, rad",
+                },
+                "target_yaw": {
+                    "type": ["number", "null"],
+                    "description": "Absolute yaw target, rad",
+                },
+                "gripper": {
+                    "type": "number",
+                    "description": "Gripper command held during the move (default -1)",
+                },
+                "step_clip": {
+                    "type": "number",
+                    "description": "Per-step Δxyz cap, m (default 0.02)",
+                },
+                "pitch_step": {
+                    "type": "number",
+                    "description": "Per-step pitch clip, rad (default 0.08)",
+                },
+                "yaw_step": {
+                    "type": "number",
+                    "description": "Per-step yaw clip, rad (default 0.08)",
+                },
+                "tol": {
+                    "type": "number",
+                    "description": "Position tolerance, m (default 0.012)",
+                },
+                "ori_tol": {
+                    "type": "number",
+                    "description": "Orientation tolerance, rad (default 0.05)",
+                },
+                "action_scale": {
+                    "type": "number",
+                    "description": "OSC action scale (default 0.05)",
+                },
+                "max_steps": {
+                    "type": "integer",
+                    "description": "Step budget (default 150)",
+                },
+                "stall_window": {
+                    "type": "integer",
+                    "description": "No-progress window before stopping (default 12)",
+                },
+                "stall_epsilon": {
+                    "type": "number",
+                    "description": "Minimum combined pose progress (default 0.001)",
+                },
             },
             "required": ["xyz"],
         },
@@ -1546,11 +1831,17 @@ def _load_image_path(nn: int, kind: str) -> str | None:
     """Return the path to a dumped state image. None if not present."""
     out_dir = get_output_dir()
     if kind == "agent":
-        path = artifact_path(out_dir, "policy_image", step=nn, camera="agentview", resolution="low")
+        path = artifact_path(
+            out_dir, "policy_image", step=nn, camera="agentview", resolution="low"
+        )
     elif kind == "camera":
-        path = artifact_path(out_dir, "image", step=nn, camera="agentview", resolution="low")
+        path = artifact_path(
+            out_dir, "image", step=nn, camera="agentview", resolution="low"
+        )
     elif kind == "wrist":
-        path = artifact_path(out_dir, "image", step=nn, camera="wrist", resolution="low")
+        path = artifact_path(
+            out_dir, "image", step=nn, camera="wrist", resolution="low"
+        )
     else:
         raise ValueError(f"unknown image kind: {kind}")
     if not path.exists():
@@ -1563,7 +1854,9 @@ def _load_camera_meta(camera: str = "agentview", nn: int | None = None) -> dict:
     if camera == "agentview":
         path = artifact_path(out_dir, "metadata", camera="agentview", resolution="low")
     elif camera == "wrist" and nn is not None:
-        path = artifact_path(out_dir, "metadata", step=nn, camera="wrist", resolution="low")
+        path = artifact_path(
+            out_dir, "metadata", step=nn, camera="wrist", resolution="low"
+        )
     else:
         raise ValueError("camera must be 'agentview' or 'wrist' with nn")
     if not path.exists():
@@ -1621,7 +1914,9 @@ def view_driver_state(step: int | None = None) -> dict:
         ("image_cam_hi_path", "agentview"),
         ("image_wrist_hi_path", "wrist"),
     ):
-        image_path = artifact_path(get_output_dir(), "image", step=nn, camera=camera, resolution="high")
+        image_path = artifact_path(
+            get_output_dir(), "image", step=nn, camera=camera, resolution="high"
+        )
         if image_path.exists():
             out[field] = str(image_path)
     return out
@@ -1633,8 +1928,12 @@ def _select_segment_artifacts(nn: int, camera: str):
         raise ValueError(f"unknown segment camera: {camera}")
     pairs = [
         (
-            artifact_path(out_dir, "image", step=nn, camera=camera, resolution=resolution),
-            artifact_path(out_dir, "world", step=nn, camera=camera, resolution=resolution),
+            artifact_path(
+                out_dir, "image", step=nn, camera=camera, resolution=resolution
+            ),
+            artifact_path(
+                out_dir, "world", step=nn, camera=camera, resolution=resolution
+            ),
         )
         for resolution in ("high", "low")
     ]
@@ -1657,8 +1956,9 @@ def _next_segment_artifact_paths(out_dir: Path, nn: int):
         idx += 1
 
 
-def _mask_to_world(mask: np.ndarray, world_map: np.ndarray,
-                   min_valid: int = 10) -> dict:
+def _mask_to_world(
+    mask: np.ndarray, world_map: np.ndarray, min_valid: int = 10
+) -> dict:
     if world_map.ndim != 3 or world_map.shape[2] < 3:
         return {
             "world_xyz": None,
@@ -1697,10 +1997,12 @@ def _mask_to_world(mask: np.ndarray, world_map: np.ndarray,
         "mask_resized_to_world_shape": False,
     }
     if pts.shape[0] < min_valid:
-        result.update({
-            "world_xyz": None,
-            "world_error": f"too few valid depth pixels ({int(pts.shape[0])})",
-        })
+        result.update(
+            {
+                "world_xyz": None,
+                "world_error": f"too few valid depth pixels ({int(pts.shape[0])})",
+            }
+        )
         return result
 
     result["world_xyz"] = [
@@ -1711,8 +2013,9 @@ def _mask_to_world(mask: np.ndarray, world_map: np.ndarray,
     return result
 
 
-def _write_segment_overlay(image_path: Path, mask: np.ndarray,
-                           overlay_path: Path) -> bool:
+def _write_segment_overlay(
+    image_path: Path, mask: np.ndarray, overlay_path: Path
+) -> bool:
     try:
         image = imageio.imread(image_path)
         if image.ndim != 3 or image.shape[:2] != mask.shape:
@@ -1797,13 +2100,14 @@ def back_project(
     if not source_artifact:
         return {
             "error": (
-                f"{camera} {resolution}-resolution world map not recorded "
-                f"for step {nn}"
+                f"{camera} {resolution}-resolution world map not recorded for step {nn}"
             )
         }
 
     try:
-        world_path = artifact_path(get_output_dir(), "world", step=nn, camera=camera, resolution=resolution)
+        world_path = artifact_path(
+            get_output_dir(), "world", step=nn, camera=camera, resolution=resolution
+        )
         world_map = np.load(world_path)
     except Exception as e:
         return {
@@ -1834,8 +2138,8 @@ def back_project(
                     f"rows [{r0},{r1}] cols [{c0},{c1}]"
                 )
             }
-        window = world_map[r0:r1, c0:c1].reshape(-1, world_map.shape[2]).astype(
-            np.float64
+        window = (
+            world_map[r0:r1, c0:c1].reshape(-1, world_map.shape[2]).astype(np.float64)
         )
         finite = np.isfinite(window).all(axis=1) & (
             np.abs(window[:, :3]).sum(axis=1) > 1e-6
@@ -1882,8 +2186,7 @@ def back_project(
     if row < 0 or row >= height or col < 0 or col >= width:
         return {
             "error": (
-                f"pixel ({row},{col}) out of bounds; {camera} image is "
-                f"{height}x{width}"
+                f"pixel ({row},{col}) out of bounds; {camera} image is {height}x{width}"
             )
         }
 

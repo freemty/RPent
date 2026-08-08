@@ -59,6 +59,11 @@ revisions for scientific comparisons.
   trusted verdicts, trajectories, and media artifacts
 - `docs/guides/frontend-template.md` — default RPent Viewer layout and CSS rules
 
+## Specs
+
+- `docs/specs/exp00c-harness-vla-memory-protocol.md` — frozen five-task pilot
+  bootstrap, memory, and fresh-session evaluation contract
+
 ## Knowhow
 
 - `docs/knowhow/infrastructure/` — servers, networking, disks, and GPUs
